@@ -106,7 +106,7 @@
           <i data-lucide="wallet" class="w-5 h-5"></i>
         </div>
         <div class="min-w-0">
-          <h1 class="text-base font-bold text-white leading-tight">ميزانيتي الذكية</h1>
+          <h1 class="lux-title text-base text-white leading-tight">ميزانيتي الذكية</h1>
           <p id="sync-status" class="text-xs text-emerald-400/80 truncate">جارٍ التحميل…</p>
         </div>
       </div>
@@ -115,9 +115,10 @@
         <button id="btn-theme" type="button" class="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 border border-[#1f2b27] text-slate-200 flex items-center justify-center" aria-label="المظهر"><i data-lucide="sun-moon" class="w-5 h-5"></i></button>
         <button id="btn-settings" type="button" class="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 border border-[#1f2b27] text-slate-200 flex items-center justify-center" aria-label="الإعدادات"><i data-lucide="settings" class="w-5 h-5"></i></button>
       </div>
-      <nav class="flex items-center gap-1 bg-[#131917] border border-[#1f2b27] p-1 rounded-xl overflow-x-auto no-scrollbar max-w-full" aria-label="التنقل الرئيسي">
+      <nav class="top-tabs flex items-center gap-1 bg-[#131917] border border-[#1f2b27] p-1 rounded-xl overflow-x-auto no-scrollbar max-w-full" aria-label="التنقل الرئيسي">
         <button type="button" data-tab="dashboard" class="tab-btn active px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium whitespace-nowrap transition flex items-center gap-1.5"><i data-lucide="layout-dashboard" class="w-4 h-4"></i><span>الرئيسية</span></button>
         <button type="button" data-tab="sms" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white whitespace-nowrap transition flex items-center gap-1.5"><i data-lucide="message-square-plus" class="w-4 h-4"></i><span>الرسائل والعمليات</span></button>
+        <button type="button" data-tab="cats" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white whitespace-nowrap transition flex items-center gap-1.5"><i data-lucide="layout-grid" class="w-4 h-4"></i><span>التصنيفات</span></button>
         <button type="button" data-tab="assistant" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white whitespace-nowrap transition flex items-center gap-1.5"><i data-lucide="sparkles" class="w-4 h-4"></i><span>المساعد</span></button>
         <button type="button" data-tab="wallet" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white whitespace-nowrap transition flex items-center gap-1.5"><i data-lucide="landmark" class="w-4 h-4"></i><span>المحفظة</span></button>
         <button type="button" data-tab="insights" class="tab-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-slate-300 hover:text-white whitespace-nowrap transition flex items-center gap-1.5"><i data-lucide="activity" class="w-4 h-4"></i><span>الأنماط</span></button>
@@ -129,8 +130,9 @@
   </header>
 
   <main class="max-w-5xl mx-auto px-4 pt-5 space-y-5">
-    <!-- Budget period bar -->
-    <section class="surface-card rounded-2xl p-3 sm:p-4 space-y-3" aria-label="فترة الميزانية">
+    <span id="period-home" hidden></span>
+    <!-- Budget period bar (on the home tab it sits under the greeting and the ring) -->
+    <section id="period-bar" class="surface-card rounded-2xl p-3 sm:p-4 space-y-3" aria-label="فترة الميزانية">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex items-center gap-1 bg-[#0e1412] p-1 rounded-xl overflow-x-auto no-scrollbar max-w-full" role="radiogroup" aria-label="نوع الفترة" id="period-types">
           <button type="button" data-period="daily" class="period-btn px-3 py-1.5 rounded-lg text-xs font-medium text-slate-300 whitespace-nowrap">يومي</button>
@@ -235,9 +237,32 @@
     <div id="budgets-strip" class="hidden flex gap-2 overflow-x-auto no-scrollbar"></div>
     <!-- TAB: DASHBOARD -->
     <section id="view-dashboard" class="space-y-5">
+      <!-- Hero: greeting, money left, today's ring -->
+      <div id="lux-hero" class="lux-hero" data-home="hero">
+        <div class="lux-hello lux-title" id="lux-hello">مساء الخير</div>
+        <div class="lux-meta"><i data-lucide="banknote"></i><span id="lux-left"></span></div>
+        <div class="lux-meta"><i data-lucide="calendar-days"></i><span id="lux-payday"></span></div>
+        <button type="button" id="lux-ring" class="lux-ring block" aria-label="تفاصيل مصروف اليوم">
+          <svg id="lux-ring-svg" viewBox="0 0 240 240" aria-hidden="true"></svg>
+          <div class="c"><div class="lbl" id="lux-ring-lbl">باقي لك اليوم</div><div class="big lux-num" id="lux-ring-big">0</div><div class="sub num" id="lux-ring-sub"></div></div>
+        </button>
+        <div class="lux-chips" id="lux-chips"></div>
+      </div>
+      <!-- Today on a line from morning to midnight -->
+      <div id="lux-day" class="lux-card p-5" data-home="day">
+        <div class="flex items-center justify-between gap-2"><h2 class="lux-title text-lg lux-ink">يومك بالساعات</h2><span id="lux-day-count" class="text-xs lux-mute"></span></div>
+        <div id="lux-day-tip" class="text-center mt-3 min-h-[26px]"></div>
+        <div class="lux-line" id="lux-day-line"></div>
+        <div class="lux-hours"><span>نص الليل</span><span>٦ الصبح</span><span>الظهر</span><span>٦ المغرب</span><span>نص الليل</span></div>
+      </div>
+      <!-- Latest transactions -->
+      <div id="lux-recent-card" data-home="recent">
+        <div class="flex items-center justify-between gap-2 mb-2 px-1"><h2 class="lux-title text-lg lux-ink">آخر العمليات</h2><button type="button" id="lux-recent-all" class="lux-link">الكل ‹</button></div>
+        <div id="lux-recent" class="lux-card px-4 py-1"></div>
+      </div>
       <!-- Daily allowance card -->
-      <div id="daily-card" class="rounded-2xl bg-gradient-to-l from-[#122620] to-[#131917] border border-emerald-500/25 p-5 space-y-4">
-        <div class="flex flex-wrap items-start justify-between gap-4">
+      <div id="daily-card" data-home="pots" class="lux-card p-5 space-y-4">
+        <div class="hidden flex-wrap items-start justify-between gap-4">
           <div class="space-y-1">
             <div class="inline-flex items-center gap-1.5 text-xs text-emerald-400 font-semibold"><i data-lucide="sun" class="w-4 h-4"></i><span>مصروف اليوم</span></div>
             <div class="flex items-baseline gap-2">
@@ -251,7 +276,7 @@
             <button id="btn-quick-log-shortcut" type="button" class="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-medium text-xs sm:text-sm transition flex items-center gap-1.5"><i data-lucide="plus" class="w-4 h-4"></i><span>تسجيل عملية</span></button>
           </div>
         </div>
-        <div class="w-full bg-white/10 rounded-full h-2.5 overflow-hidden"><div id="daily-bar-today" class="bg-emerald-400 h-full rounded-full transition-all duration-300" style="width:0%"></div></div>
+        <div class="hidden w-full bg-white/10 rounded-full h-2.5 overflow-hidden"><div id="daily-bar-today" class="bg-emerald-400 h-full rounded-full transition-all duration-300" style="width:0%"></div></div>
         <details class="group rounded-xl bg-emerald-500/10 border border-emerald-500/25 p-3 space-y-1">
           <summary class="flex items-center justify-between gap-2 cursor-pointer list-none">
             <div class="flex items-center gap-1.5 text-sm font-bold text-white"><i data-lucide="piggy-bank" class="w-4 h-4 text-emerald-300"></i>الفائض اليومي <span class="text-slate-500 text-xs transition group-open:rotate-90" aria-hidden="true">‹</span></div>
@@ -280,7 +305,7 @@
         </div>
       </div>
       <!-- Today at a glance: what falls due, the balance before payday, alerts, the week; details one tap away -->
-      <div id="today-card" class="hidden surface-card rounded-2xl p-4 space-y-2">
+      <div id="today-card" data-home="today" class="hidden surface-card rounded-2xl p-4 space-y-2">
         <div class="text-sm font-bold text-white">اليوم بنظرة</div>
     <!-- Monthly obligations due within three days -->
     <div id="due-soon" class="hidden space-y-1"></div>
@@ -298,7 +323,7 @@
         </div>
         <div id="claims-list" class="space-y-2"></div>
       </div>
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3" data-home="kpis">
         <div class="surface-card rounded-2xl p-4">
           <div class="text-xs text-slate-400 mb-1">الدخل للفترة</div>
           <div id="kpi-salary" class="text-xl sm:text-2xl font-bold text-white num"></div>
@@ -323,7 +348,7 @@
       </div>
 
       <!-- Everything available this period: income + what was left from the previous one -->
-      <div class="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+      <div class="surface-card rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3" data-home="total">
         <div>
           <div class="text-xs text-slate-400 mb-1">إجمالي المبالغ للفترة</div>
           <div id="kpi-total" class="text-xl sm:text-2xl font-bold text-white num"></div>
@@ -341,7 +366,7 @@
 
 
 
-      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4" data-home="pockets">
         <div class="lg:col-span-2 grid grid-cols-2 gap-2 sm:gap-3" id="pockets-grid"></div>
         <details id="chart-card" class="group col-span-full lg:col-span-1 surface-card rounded-2xl p-4">
           <summary class="flex items-center justify-between cursor-pointer list-none">
@@ -360,6 +385,17 @@
       </div>
       <button id="btn-season-open" type="button" class="px-3 py-1.5 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-500/30 text-fuchsia-100 text-xs font-bold">قائمة المشتريات</button>
     </div>
+      <button type="button" id="btn-home-custom" class="w-full rounded-2xl border border-dashed p-4 flex items-center justify-between gap-2" style="border-color:var(--lux-line)">
+        <span class="flex items-center gap-2 lux-ink font-semibold"><i data-lucide="sliders-horizontal" class="w-5 h-5 lux-gold"></i>خصّص رئيسيتك</span><span class="text-xs lux-mute">وش يطلع وش يختفي ‹</span></button>
+    </section>
+
+    <!-- TAB: CATEGORIES -->
+    <section id="view-cats" class="hidden space-y-5">
+      <div class="flex items-end justify-between gap-3">
+        <div><h2 class="lux-title text-3xl lux-ink">التصنيفات</h2><p id="cats-sub" class="text-sm lux-mute mt-1 num"></p></div>
+        <button type="button" id="cats-edit" class="lux-icon" style="--c:var(--lux-em)" aria-label="تعديل التصنيفات"><i data-lucide="sliders-horizontal"></i></button>
+      </div>
+      <div id="cats-grid" class="lux-cats"></div>
     </section>
 
     <!-- TAB: SMS & TRANSACTIONS -->
@@ -505,6 +541,17 @@
 
     <!-- TAB: WALLET (accounts + investments, separate from the spending budget) -->
     <section id="view-wallet" class="hidden space-y-5">
+      <div id="w-hero" class="lux-hero text-center py-4">
+        <div class="lux-meta justify-center"><i data-lucide="gem"></i>صافي ثروتك</div>
+        <div id="w-hero-net" class="lux-num lux-gold mt-1" style="font-size:clamp(52px,15vw,72px);line-height:1"></div>
+        <div id="w-hero-sub" class="text-xs lux-mute mt-1 num"></div>
+        <div id="w-hero-bar" class="flex h-2.5 rounded-full overflow-hidden mt-4 mx-auto max-w-md gap-0.5"></div>
+        <div id="w-hero-legend" class="flex flex-wrap justify-center gap-x-4 gap-y-1 mt-2 text-xs lux-mute num"></div>
+      </div>
+      <div id="w-cards-box" class="hidden space-y-2">
+        <h2 class="lux-title text-lg lux-ink px-1">بطاقاتك</h2>
+        <div id="w-cards" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+      </div>
       <p class="text-xs text-slate-400">الثروة كاملة هنا، والميزانية اليومية والأسبوعية والشهرية تشتغل على المصروف بس. حساب الادخار ومحفظة الأسهم يدخلون في الثروة، والتحويل لهم ما ينحسب صرف، وأرباحهم ما تدخل دخل الشهر.</p>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="surface-card rounded-2xl p-4"><div class="text-xs text-slate-400 mb-1">حسابات المصروف</div><div id="w-bank" class="text-xl font-bold text-white num"></div></div>
@@ -1098,6 +1145,22 @@
       <div id="spend-body" class="space-y-3"></div>
     </div>
   </div>
+  <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"><div class="panel">
+    <div class="flex items-center justify-between gap-2 mb-4">
+      <button type="button" id="sheet-close" class="lux-pill">إغلاق</button>
+      <h2 id="sheet-title" class="text-base font-bold lux-ink truncate"></h2>
+      <span id="sheet-act" class="min-w-[72px] flex justify-end"></span>
+    </div>
+    <div id="sheet-body" class="space-y-4"></div>
+  </div></div>
+  <nav class="lux-nav" id="lux-nav" aria-label="التنقل">
+    <button type="button" data-nav="dashboard" class="on"><i data-lucide="house"></i>الرئيسية</button>
+    <button type="button" data-nav="sms"><i data-lucide="receipt-text"></i>العمليات</button>
+    <button type="button" data-nav="cats"><i data-lucide="layout-grid"></i>الفئات</button>
+    <button type="button" data-nav="wallet"><i data-lucide="gem"></i>الثروة</button>
+    <button type="button" data-nav="more"><i data-lucide="ellipsis"></i>المزيد</button>
+  </nav>
+  <button type="button" class="lux-fab" id="lux-fab" aria-label="إضافة عملية"><i data-lucide="plus"></i></button>
   <footer class="text-center text-[11px] text-slate-500 pb-8 pt-2 space-y-0.5">
     <div>ميزانيتي الذكية · © 2026 صالح الشمري. جميع الحقوق محفوظة.</div>
   </footer>

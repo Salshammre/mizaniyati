@@ -10,7 +10,7 @@
     root.classList.toggle('light', light);
     root.setAttribute('data-theme', t);
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', light ? '#f4f7f5' : '#0e1412');
+    if (meta) meta.setAttribute('content', light ? '#f4efe5' : '#090c0b');
     try { window.dispatchEvent(new Event('themechange')); } catch (e) {}
   }
   apply();

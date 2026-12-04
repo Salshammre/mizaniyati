@@ -6,6 +6,7 @@ import { seasonAlert, priceVerdict } from './deals.mjs';
 import { recognizeMerchant } from './merchant.mjs';
 import { detectSubscriptions, monthlySubscriptionCost, subKey } from './subscriptions.mjs';
 import { forecast, dailyPace, unusual, priceChanges, BNPL_RE, bnplProvider, bnplUnplanned, bnplStatus, bnplMatch, zakat, SEASON_DEFAULTS, seasonPlan, weekSummary, matchRefunds } from './smart.mjs';
+import { catStyle, dayLine, clock, txHour, creditStatus, sameTimeChange, groupBy, greeting } from './lux.mjs';
 import { BUDGET_TYPES, budgetOfTx, generalTransactions, budgetBalance, summarize, archiveByMonth } from './budgets.mjs';
 import { parseBankSms, looksLikeTransaction, splitMessages as splitSms, smsFingerprint, toLatinDigits, detectCategory, detectIncomeCategory, parseSmsDate, DEFAULT_FX, claimKey, claimMatchesPayment } from './parser.mjs';
 const STORAGE_KEY = 'my_smart_budget_v4';
@@ -595,6 +596,7 @@ function renderDashboard(m) {
     const hc = new Set(state.cards.filter(c => c.holder).map(c => c.id));
     const spentOwn = m.outs.filter(t => t.bucket !== 'fixed' && !hc.has(t.cardId)).reduce((s, t) => s + Number(t.amount || 0), 0);
     const left = m.totalAvailable - m.fixedTotal - m.tempTotal - spentOwn;
+    luxLeft = m.totalAvailable > 0 ? left : null;
     const bal = computeBalances(state);
     const accs = (state.accounts || []).filter(a => !a.archived && (a.type === 'bank' || a.type === 'ewallet'));
     const known = accs.some(a => bal[a.id] && (bal[a.id].source === 'bank' || Number(a.opening) || bal[a.id].count));
@@ -652,6 +654,7 @@ function renderDashboard(m) {
 
   // Daily card (always about today) + automatic daily surplus pot
   const sp = computeDailySurplus({ ...state, transactions: generalTransactions(state) }, new Date());
+  luxSp = sp;
   const lim = sp.today.limit;
   const pct = Math.min(100, (sp.today.spent / Math.max(1, lim)) * 100);
   document.getElementById('daily-rem-today').textContent = fmt2.format(Math.max(0, sp.today.left));
@@ -1729,7 +1732,8 @@ function applyTrackOnly(m) {
   ['week-box', 'recovery-strip'].forEach(id => document.getElementById(id)?.classList.toggle('hidden', on || (id === 'week-box' && noLimit('weekly')) || (id === 'recovery-strip' && document.getElementById(id).classList.contains('hidden'))));
   const surplusBox = document.getElementById('surplus-balance').closest('.rounded-xl');
   surplusBox.classList.toggle('hidden', on);
-  document.getElementById('daily-bar-today').parentElement.classList.toggle('hidden', on);
+  // the ring shows today's numbers now; the old bar stays hidden, and the card goes when it has nothing left in it
+  document.getElementById('daily-card').classList.toggle('hidden', on && document.getElementById('week-box').classList.contains('hidden'));
   document.getElementById('kpi-savings-title').textContent = track ? 'المتبقي من الدخل' : 'الادخار المتوقع للفترة';
   document.getElementById('kpi-runway-title').textContent = track ? 'متوسط الصرف اليومي' : 'بتوصل لنهاية الفترة؟';
   document.getElementById('daily-rem-label').textContent = on ? 'ر.س صرفتها اليوم' : 'ر.س متبقية اليوم';
@@ -2144,6 +2148,298 @@ document.getElementById('spend-modal').addEventListener('submit', e => {
   }
 });
 
+// ---------- Luxury home: greeting, today's ring, the day by hours, latest, categories, cards ----------
+let luxLeft = null, luxSp = null, luxPick = null;
+const sheetState = { kind: null };
+const icon = (name, cls = '') => `<i data-lucide="${name}"${cls ? ` class="${cls}"` : ''}></i>`;
+const catTile = (k, sm) => { const st = catStyle(k, catLabel(k)); return `<span class="lux-icon${sm ? ' sm' : ''}" style="--c:${st.color}">${icon(st.icon)}</span>`; };
+const opsWord = n => n === 1 ? 'عملية' : n === 2 ? 'عمليتين' : n <= 10 ? 'عمليات' : 'عملية';
+const AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const dayMonth = k => { const d = parseKey(k); return `${d.getDate()} ${MONTHS_AR[d.getMonth()]}`; };
+const cardName = id => { const c = state.cards.find(x => x.id === id); return c ? c.name : 'بدون بطاقة'; };
+const txWhen = t => { const h = txHour(t, t.date); return h === null ? '' : clock(h); };
+function txRowHtml(t, opts = {}) {
+  const inc = t.kind === 'in';
+  const title = inc ? (INCOME_CATS[t.category] || 'إيداع') : catLabel(t.category);
+  const sub = opts.dated ? `${AR_DAYS[parseKey(t.date).getDay()]} ${dayMonth(t.date)}${txWhen(t) ? ' · ' + txWhen(t) : ''}` : [txWhen(t), t.merchant].filter(Boolean).join('، ');
+  const main = opts.merchantFirst ? (t.merchant || title) : title;
+  const tile = inc ? `<span class="lux-icon" style="--c:var(--lux-em)">${icon('arrow-down-left')}</span>` : catTile(t.category);
+  return `<button type="button" class="lux-row" data-lux-tx="${esc(t.id)}">${opts.noIcon ? '' : tile}
+    <span class="t"><b>${esc(main)}</b><small class="num">${esc(sub)}</small></span>
+    <span class="v lux-num${inc ? ' in' : ''}">${inc ? '+' : ''}${fmt2.format(t.amount)}</span></button>`;
+}
+
+function renderLux(m) {
+  const today = todayKey(), now = new Date();
+  document.getElementById('lux-hello').textContent = greeting(now.getHours());
+  // money left this period and the next payday
+  const leftEl = document.getElementById('lux-left');
+  leftEl.innerHTML = luxLeft === null ? '' : `الباقي من ${state.salary > 0 ? 'راتبك' : 'دخلك'} <b class="lux-num text-lg ${luxLeft < 0 ? 'lux-rose' : 'lux-gold'}">${luxLeft < 0 ? '-' : ''}${fmt0.format(Math.abs(luxLeft))}</b> ريال`;
+  const pk = nextPaydayKey();
+  const pd = pk ? Math.round((parseKey(pk) - parseKey(today)) / 864e5) : null;
+  document.getElementById('lux-payday').innerHTML = pk ? (pd <= 0 ? `الراتب اليوم، ${dayMonth(pk)} 🎉` : `باقي <b class="num">${pd}</b> ${pd === 1 ? 'يوم' : pd <= 10 ? 'أيام' : 'يوماً'} على الراتب، ${dayMonth(pk)}`) : '';
+
+  // the ring: today's spending by category against today's limit
+  const sp = luxSp; if (!sp) return;
+  const lim = sp.today.limit, spent = sp.today.spent;
+  const held = new Set(state.cards.filter(c => c.holder).map(c => c.id));
+  const todays = generalTransactions(state).filter(t => t.kind === 'out' && t.date === today && t.bucket === 'daily' && !held.has(t.cardId));
+  const byCat = groupBy(todays, t => t.category || 'other');
+  const tracking = !(lim > 0);
+  const R = 104, C = 2 * Math.PI * R, denom = Math.max(lim, spent, 1), gap = byCat.length > 1 ? 4 : 0;
+  let at = 0, arcs = '', knob = '';
+  byCat.forEach(g => {
+    const len = Math.max(0, (tracking ? g.total / Math.max(spent, 1) : g.total / denom) * C - gap);
+    const col = catStyle(g.key, catLabel(g.key)).color;
+    arcs += `<circle cx="120" cy="120" r="${R}" fill="none" stroke="${col}" stroke-width="14" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${C.toFixed(1)}" stroke-dashoffset="${(-at).toFixed(1)}" transform="rotate(-90 120 120)"/>`;
+    at += len + gap;
+  });
+  if (at > 0) { const a = (at - gap) / C * 2 * Math.PI - Math.PI / 2; knob = `<circle cx="${(120 + R * Math.cos(a)).toFixed(1)}" cy="${(120 + R * Math.sin(a)).toFixed(1)}" r="7" fill="var(--lux-card)" stroke="${sp.today.left < 0 ? 'var(--lux-rose)' : 'var(--lux-em)'}" stroke-width="3"/>`; }
+  document.getElementById('lux-ring-svg').innerHTML = `<circle cx="120" cy="120" r="${R}" fill="none" stroke="var(--lux-track)" stroke-width="14"/>
+    <circle cx="120" cy="120" r="${R + 13}" fill="none" stroke="var(--lux-line)" stroke-width="1"/>${arcs}${knob}`;
+  const over = !tracking && sp.today.left < 0;
+  document.getElementById('lux-ring-lbl').textContent = tracking ? 'صرفت اليوم' : over ? 'تجاوزت حد اليوم بـ' : 'باقي لك اليوم';
+  const big = document.getElementById('lux-ring-big');
+  big.textContent = fmt0.format(tracking ? spent : Math.abs(sp.today.left));
+  big.style.color = over ? 'var(--lux-rose)' : '';
+  document.getElementById('lux-ring-sub').textContent = tracking ? 'بدون حد يومي، تتبّع بس' : `صرفت ${fmt0.format(spent)} من ${fmt0.format(lim)} ريال`;
+  document.getElementById('lux-chips').innerHTML = (tracking ? '' : `<span>${icon('sun')}حدّ يومي <b class="num lux-ink">${fmt0.format(lim)}</b></span>`)
+    + (sp.available > 0 && !tracking ? `<button type="button" data-lux-pot>${icon('piggy-bank')}الفائض يضيف لك <b class="num lux-em">+${fmt0.format(sp.available)}</b> ‹</button>` : '')
+    + (byCat.length ? `<span>${byCat.slice(0, 3).map(g => `<span class="inline-flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-full" style="background:${catStyle(g.key, catLabel(g.key)).color}"></i>${esc(catLabel(g.key))}</span>`).join(' ')}</span>` : '');
+
+  // the day by hours
+  const line = dayLine(generalTransactions(state).filter(t => !held.has(t.cardId)), today);
+  document.getElementById('lux-day-count').textContent = line.length ? `${line.length === 2 ? '' : line.length + ' '}${opsWord(line.length)}` : 'ما فيه عمليات اليوم';
+  const nowAt = (now.getHours() + now.getMinutes() / 60) / 24;
+  const maxA = Math.max(1, ...line.map(x => x.amount));
+  if (!line.some(x => x.id === luxPick)) luxPick = line.length ? line[line.length - 1].id : null;
+  document.getElementById('lux-day-line').innerHTML = `<div class="track"></div><div class="done" style="width:${(nowAt * 100).toFixed(1)}%"></div>`
+    + line.map(x => { const s = Math.round(10 + Math.sqrt(x.amount / maxA) * 14); return `<button type="button" data-lux-dot="${esc(x.id)}" class="dot${x.id === luxPick ? ' on' : ''}" style="right:${(x.at * 100).toFixed(2)}%;width:${s}px;height:${s}px;background:${catStyle(x.category, catLabel(x.category)).color}" aria-label="${esc(x.merchant)} ${fmt2.format(x.amount)}"></button>`; }).join('')
+    + `<span class="now" style="right:${(nowAt * 100).toFixed(1)}%" title="الحين"></span>`;
+  const pick = line.find(x => x.id === luxPick);
+  document.getElementById('lux-day-tip').innerHTML = pick ? `<span class="lux-tip num">−${fmt2.format(pick.amount)} · ${clock(pick.hour)}</span>
+    <div class="text-sm lux-ink mt-2 flex items-center justify-center gap-1.5">${catTile(pick.category, true)}<span>${esc(pick.merchant)} · ${esc(catLabel(pick.category))}</span></div>` : '<span class="text-xs lux-mute">أول عملية اليوم تطلع هنا على وقتها.</span>';
+
+  // latest transactions
+  const recent = generalTransactions(state).filter(t => (t.kind === 'out' || t.kind === 'in') && !held.has(t.cardId))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)).slice(0, 5);
+  document.getElementById('lux-recent-card').classList.toggle('hidden', !recent.length);
+  document.getElementById('lux-recent').innerHTML = recent.map(t => txRowHtml(t, { dated: t.date !== today })).join('');
+  applyHomePrefs();
+  renderCats(m);
+}
+
+// ---------- categories ----------
+function catTxs(w) {
+  const held = new Set(state.cards.filter(c => c.holder).map(c => c.id));
+  return generalTransactions(state).filter(t => t.kind === 'out' && !held.has(t.cardId) && inWindow(t.date, w));
+}
+function renderCats(m) {
+  const txs = catTxs(m.w), total = txs.reduce((s, t) => s + Number(t.amount || 0), 0);
+  const groups = groupBy(txs, t => t.category || 'other');
+  document.getElementById('cats-sub').textContent = `كل صرف التصنيفات ${m.w.status === 'current' ? 'هالدورة' : `في ${m.w.label}`} ${fmt0.format(total)} ريال`;
+  document.getElementById('cats-grid').innerHTML = groups.length ? groups.map(g => {
+    const st = catStyle(g.key, catLabel(g.key)), pct = Math.round(g.total / Math.max(1, total) * 100);
+    return `<button type="button" class="lux-card lux-cat" data-lux-cat="${esc(g.key)}" style="--c:${st.color}">
+      <div class="top"><span class="lux-icon" style="--c:${st.color}">${icon(st.icon)}</span><span class="pct num">${pct}%</span></div>
+      <div class="name">${esc(catLabel(g.key))}</div>
+      <div class="amt lux-num">${fmt0.format(g.total)}<small>ريال</small></div>
+      <div class="lux-bar"><i style="width:${Math.max(3, pct)}%"></i></div>
+      <div class="foot"><span>${g.count === 2 ? '' : g.count + ' '}${opsWord(g.count)}</span><span>التفاصيل ‹</span></div></button>`;
+  }).join('') : '<p class="col-span-full text-center lux-mute py-10">ما فيه صرف في هالفترة.</p>';
+}
+
+// ---------- the sheet: one category, one card, more, customise home ----------
+function openSheet(kind, data = {}) { Object.assign(sheetState, { kind, ...data }); document.getElementById('sheet').classList.add('open'); renderSheet(); }
+function closeSheet() { sheetState.kind = null; document.getElementById('sheet').classList.remove('open'); }
+function renderSheet() {
+  if (!sheetState.kind) return;
+  const title = document.getElementById('sheet-title'), act = document.getElementById('sheet-act'), body = document.getElementById('sheet-body');
+  act.innerHTML = '';
+  const fn = { cat: sheetCat, card: sheetCard, more: sheetMore, home: sheetHome }[sheetState.kind];
+  fn(title, act, body);
+  if (window.lucide) lucide.createIcons();
+}
+const periodWindows = () => {
+  const w = getWindow(), pw = getWindow(periodOffset - 1);
+  // a running period is compared with the same number of days at the start of the one before
+  const cut = w.status === 'current' && w.days > 1 ? keyOf(addDays(pw.start, w.elapsed - 1)) : null;
+  return { w, pw, inPrev: t => inWindow(t.date, pw) && (!cut || t.date <= cut), sameTime: !!cut };
+};
+function sheetCat(title, act, body) {
+  const k = sheetState.key, { w, pw, inPrev, sameTime } = periodWindows();
+  const st = catStyle(k, catLabel(k));
+  const txs = catTxs(w).filter(t => (t.category || 'other') === k);
+  const prevTxs = catTxs(pw).filter(t => (t.category || 'other') === k && inPrev(t));
+  const total = txs.reduce((s, t) => s + Number(t.amount || 0), 0), before = prevTxs.reduce((s, t) => s + Number(t.amount || 0), 0);
+  const ch = sameTimeChange(total, before);
+  title.textContent = catLabel(k);
+  const shops = groupBy(txs, t => t.merchant || 'بدون اسم'), cards = groupBy(txs, t => t.cardId || '-');
+  const top = shops[0]?.total || 1;
+  body.innerHTML = `<div class="lux-card p-5 space-y-3">
+      <div class="flex items-center gap-3"><span class="lux-icon" style="--c:${st.color};width:52px;height:52px">${icon(st.icon)}</span>
+        <div><div class="lux-num text-4xl lux-ink leading-none">${fmt0.format(total)} <span class="text-base lux-mute" style="font-family:inherit">ريال</span></div>
+        <div class="text-sm lux-mute mt-1 num">${txs.length === 2 ? '' : txs.length + ' '}${opsWord(txs.length)} ${w.status === 'current' ? 'هذي الدورة' : ''}${txs.length ? ` · معدل العملية ${fmt0.format(total / txs.length)}` : ''}</div></div></div>
+      ${ch !== null ? `<div class="text-sm num flex items-center gap-1.5 ${ch > 0 ? 'lux-rose' : 'lux-em'}">${icon(ch > 0 ? 'trending-up' : 'trending-down', 'w-4 h-4')}${ch > 0 ? 'أكثر' : 'أقل'} من ${sameTime ? 'نفس الوقت من ' : ''}الدورة الماضية بـ${Math.abs(ch)}٪ (كان ${fmt0.format(before)})</div>` : before === 0 && total > 0 ? '<div class="text-sm lux-mute">ما صرفت عليه في نفس الوقت من الدورة الماضية.</div>' : ''}
+    </div>
+    ${shops.length ? `<div class="lux-card p-5 space-y-3"><h3 class="font-bold lux-ink">وين بالضبط؟</h3>${shops.slice(0, 8).map(s => `<div class="space-y-1.5"><div class="flex justify-between gap-2 text-sm"><span class="lux-ink truncate">${esc(s.key)}</span><span class="lux-mute num shrink-0">${s.count === 1 ? 'عملية وحدة' : s.count === 2 ? 'عمليتين' : `${s.count} ${opsWord(s.count)}`}، ${fmt0.format(s.total)}</span></div><div class="lux-bar" style="--c:${st.color}"><i style="width:${Math.max(3, Math.round(s.total / top * 100))}%"></i></div></div>`).join('')}</div>` : ''}
+    ${cards.length ? `<div class="lux-card p-5 space-y-2"><h3 class="font-bold lux-ink">من أي بطاقة؟</h3>${cards.map(c => `<button type="button" ${c.key !== '-' ? `data-lux-card="${esc(c.key)}"` : ''} class="w-full flex items-center justify-between gap-2 py-1.5 text-sm"><span class="flex items-center gap-2 lux-ink"><span class="lux-icon sm" style="--c:var(--lux-gold)">${icon('credit-card')}</span>${esc(c.key === '-' ? 'بدون بطاقة' : cardName(c.key))}</span><span class="num lux-mute">${c.count === 2 ? '' : c.count + ' '}${opsWord(c.count)}، ${fmt0.format(c.total)} <b class="lux-em mr-2">${Math.round(c.total / Math.max(1, total) * 100)}٪</b></span></button>`).join('')}</div>` : ''}
+    <div><h3 class="font-bold lux-ink mb-2 px-1">كل العمليات</h3><div class="lux-card px-4 py-1">${txs.length ? txs.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt || 0) - (a.createdAt || 0)).map(t => txRowHtml(t, { dated: true, merchantFirst: true, noIcon: true })).join('') : '<p class="text-center lux-mute py-6 text-sm">ما فيه عمليات.</p>'}</div></div>`;
+}
+function cardTxs(id, w) { return state.transactions.filter(t => t.cardId === id && (t.kind === 'out' || t.kind === 'in') && (!w || inWindow(t.date, w))); }
+function sheetCard(title, act, body) {
+  const c = state.cards.find(x => x.id === sheetState.id); if (!c) { closeSheet(); return; }
+  title.textContent = c.name;
+  act.innerHTML = `<button type="button" class="lux-pill lux-em" data-lux-card-edit>${sheetState.edit ? 'رجوع' : 'تعديل'}</button>`;
+  if (sheetState.edit) {
+    const cr = c.credit || {};
+    body.innerHTML = `<form id="lux-credit-form" class="lux-card p-5 space-y-3">
+      <h3 class="font-bold lux-ink">بطاقة ائتمانية</h3><p class="text-sm lux-mute">اكتب حدّها ويوم الكشف ويوم السداد، ويحسب لك المطلوب في كل كشف والمتاح، وينبهك قبل السداد.</p>
+      <label class="block text-sm lux-mute">حد البطاقة<input name="limit" type="number" min="0" step="100" inputmode="decimal" class="lux-input num mt-1" value="${esc(cr.limit || '')}" placeholder="مثلاً 10000"></label>
+      <div class="grid grid-cols-2 gap-3"><label class="block text-sm lux-mute">يوم الكشف<input name="sd" type="number" min="1" max="28" inputmode="numeric" class="lux-input num mt-1" value="${esc(cr.statementDay || '')}" placeholder="مثلاً 5"></label>
+      <label class="block text-sm lux-mute">يوم السداد<input name="dd" type="number" min="1" max="28" inputmode="numeric" class="lux-input num mt-1" value="${esc(cr.dueDay || '')}" placeholder="مثلاً 25"></label></div>
+      <div class="flex gap-2"><button type="submit" class="flex-1 py-2.5 rounded-xl bg-emerald-600 text-white font-bold">حفظ</button>${c.credit ? '<button type="button" data-lux-credit-off class="px-4 py-2.5 rounded-xl lux-soft lux-rose text-sm font-bold">مو ائتمانية</button>' : ''}</div></form>`;
+    return;
+  }
+  const { w, pw } = periodWindows();
+  const win = sheetState.tab === 'prev' ? pw : w;
+  const txs = cardTxs(c.id, win), outs = txs.filter(t => t.kind === 'out'), ins = txs.filter(t => t.kind === 'in');
+  const spent = outs.reduce((s, t) => s + Number(t.amount || 0), 0), got = ins.reduce((s, t) => s + Number(t.amount || 0), 0);
+  const days = new Set(outs.map(t => t.date)).size;
+  let credit = '';
+  if (c.credit && Number(c.credit.limit) > 0) {
+    const s = creditStatus(c, cardTxs(c.id), todayKey());
+    credit = `<div class="lux-card p-5 space-y-3">
+      <div class="flex items-center gap-2 lux-ink font-bold">${icon('credit-card', 'w-5 h-5 lux-gold')}ائتمانية</div>
+      <div class="text-sm lux-mute">عليك للبطاقة</div><div class="lux-num text-5xl lux-ink leading-none">${fmt0.format(s.owed + s.next)} <span class="text-base lux-mute" style="font-family:inherit">ريال</span></div>
+      <div class="lux-soft p-3 space-y-2 text-sm"><div class="flex justify-between"><span class="lux-mute">${icon('file-text', 'inline w-4 h-4')} مطلوب في هالكشف</span><b class="num lux-ink">${fmt2.format(s.owed)} ريال</b></div>
+        <div class="lux-rule"></div><div class="flex justify-between"><span class="lux-mute">${icon('history', 'inline w-4 h-4')} بعد الكشف (للكشف الجاي)</span><b class="num lux-ink">${fmt2.format(s.next)} ريال</b></div></div>
+      <div class="lux-bar" style="--c:var(--lux-em)"><i style="width:${Math.max(2, s.usedPct)}%"></i></div>
+      <div class="text-sm lux-mute num">المتاح ${fmt0.format(s.available)} من حدّ ${fmt0.format(s.limit)}</div>
+      <div class="lux-soft p-3 text-sm lux-ink num">${icon('calendar', 'inline w-4 h-4 lux-gold')} السداد ${dayMonth(s.dueKey)} · ${s.daysToDue <= 0 ? (s.daysToDue === 0 ? 'اليوم' : `متأخر ${-s.daysToDue} يوم`) : `بعد ${s.daysToDue} ${s.daysToDue <= 10 ? 'أيام' : 'يوماً'}`}</div>
+      <div class="text-xs lux-mute">من ${dayMonth(s.closeKey)}: ${s.lastBuy ? `آخر شراء ${dayMonth(s.lastBuy)}` : 'ولا شراء'}</div>
+      ${s.statement > 0 ? (s.owed > 0 ? `<button type="button" data-lux-paid="${s.closeKey}" data-amt="${s.statement}" class="w-full py-3 rounded-2xl font-bold lux-em" style="background:color-mix(in srgb,var(--lux-em) 12%,transparent)">${icon('circle-check', 'inline w-5 h-5')} سجّلت سداد ${fmt2.format(s.owed)}</button>`
+        : `<div class="flex items-center justify-between text-sm"><span class="lux-em font-bold">${icon('circle-check', 'inline w-4 h-4')} كشف ${dayMonth(s.closeKey)} مسدّد</span><button type="button" data-lux-unpaid="${s.closeKey}" class="lux-mute text-xs underline">تراجع</button></div>`) : ''}
+    </div>`;
+  } else {
+    credit = `<button type="button" data-lux-card-edit class="w-full lux-card p-4 flex items-center justify-between gap-2 text-right"><span><b class="lux-ink block">بطاقة ائتمانية؟</b><span class="text-sm lux-mute">اكتب الحد ويوم الكشف والسداد، ويحسب لك الكشف والمتاح.</span></span><span class="lux-gold">‹</span></button>`;
+  }
+  const cats = groupBy(outs, t => t.category || 'other');
+  body.innerHTML = `<div class="lux-seg"><button type="button" data-lux-tab="this" class="${sheetState.tab !== 'prev' ? 'on' : ''}">هذي الدورة</button><button type="button" data-lux-tab="prev" class="${sheetState.tab === 'prev' ? 'on' : ''}">الدورة اللي راحت</button></div>
+    <div class="lux-face space-y-4">
+      <div class="flex justify-between items-start"><div><div class="text-xl font-bold">${esc(c.name)}</div><span class="chip num mt-1">••${esc(c.digits || '')}</span></div><span class="gold">${icon('credit-card', 'w-8 h-8')}</span></div>
+      <div><div class="text-sm muted">صرفت منها</div><div class="lux-num text-6xl gold leading-none mt-1">${fmt0.format(spent)} <span class="text-base muted" style="font-family:inherit">ريال</span></div><div class="text-sm muted mt-1 num">${outs.length === 2 ? '' : outs.length + ' '}${opsWord(outs.length)} في ${days === 1 ? 'يوم' : days === 2 ? 'يومين' : days + ' أيام'}</div></div>
+      <div class="grid grid-cols-3 text-center text-sm border-t pt-3" style="border-color:rgba(230,200,138,.2)"><div><div class="muted">نزل فيها</div><b class="num">${fmt0.format(got)}</b></div><div><div class="muted">العمليات</div><b class="num">${txs.length}</b></div><div><div class="muted">نزل − خرج</div><b class="num">${fmt0.format(got - spent)}</b></div></div>
+    </div>
+    ${credit}
+    <div class="lux-card p-4 flex items-center gap-3"><span class="lux-icon" style="--c:var(--lux-mute)">${icon('eye')}</span><span class="flex-1"><b class="lux-ink block">ما تنحسب</b><span class="text-sm lux-mute">بطاقة الشركة أو حساب ثاني؟ خلّ عملياتها برا ميزانيتك.</span></span><button type="button" role="switch" aria-checked="${!!c.excluded}" aria-label="ما تنحسب" data-lux-exclude class="lux-switch"></button></div>
+    ${cats.length ? `<div class="lux-card p-5 space-y-2"><h3 class="font-bold lux-ink">على وش صرفت منها؟</h3>${cats.map(g => `<button type="button" data-lux-cat="${esc(g.key)}" class="w-full flex items-center gap-3 py-1.5">${catTile(g.key, true)}<span class="flex-1 text-right lux-ink text-sm">${esc(catLabel(g.key))}</span><span class="num lux-mute text-sm">${fmt0.format(g.total)}</span></button>`).join('')}</div>` : ''}
+    <div><h3 class="font-bold lux-ink mb-2 px-1">العمليات</h3><div class="lux-card px-4 py-1">${txs.length ? txs.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 80).map(t => txRowHtml(t, { dated: true, merchantFirst: true })).join('') : '<p class="text-center lux-mute py-6 text-sm">ما فيه عمليات في هالفترة.</p>'}</div></div>`;
+}
+const MORE_TABS = [['assistant', 'sparkles', 'المساعد'], ['insights', 'activity', 'الأنماط'], ['goals', 'target', 'الديون والأهداف'], ['plan', 'sliders-horizontal', 'الخطة'], ['bank', 'link', 'ربط البنك']];
+function sheetMore(title, act, body) {
+  title.textContent = 'المزيد';
+  body.innerHTML = `<div class="lux-card px-4 py-1">${MORE_TABS.map(([t, ic, l]) => `<button type="button" class="lux-row" data-lux-go="${t}"><span class="lux-icon sm" style="--c:var(--lux-gold)">${icon(ic)}</span><span class="t"><b>${l}</b></span><span class="lux-mute">‹</span></button>`).join('')}
+    <button type="button" class="lux-row" data-lux-go="settings"><span class="lux-icon sm" style="--c:var(--lux-gold)">${icon('settings')}</span><span class="t"><b>الإعدادات</b></span><span class="lux-mute">‹</span></button></div>`;
+}
+const HOME_PARTS = [['hero', 'دائرة اليوم والباقي من الراتب'], ['day', 'يومك بالساعات'], ['recent', 'آخر العمليات'], ['today', 'اليوم بنظرة (المستحقات والتنبيهات)'], ['pots', 'الفائض اليومي والأسبوعي'], ['kpis', 'أرقام الفترة'], ['total', 'إجمالي المبالغ والمتبقي'], ['pockets', 'الجيوب ورسم توزيع الدخل']];
+function applyHomePrefs() {
+  const off = state.homeOff || {};
+  document.querySelectorAll('#view-dashboard [data-home]').forEach(el => el.classList.toggle('home-off', !!off[el.dataset.home]));
+}
+function sheetHome(title, act, body) {
+  title.textContent = 'خصّص رئيسيتك';
+  const off = state.homeOff || {};
+  body.innerHTML = `<p class="text-sm lux-mute px-1">اختر وش يطلع لك في الرئيسية. المخفي ما ينحذف، ترجّعه من هنا متى ما بغيت.</p>
+    <div class="lux-card px-4 py-1">${HOME_PARTS.map(([k, l]) => `<div class="lux-row"><span class="t"><b>${l}</b></span><button type="button" role="switch" aria-checked="${!off[k]}" aria-label="${l}" data-home-toggle="${k}" class="lux-switch"></button></div>`).join('')}</div>`;
+}
+
+// wallet: net worth on top, then the cards
+let luxWealth = null;
+function renderWealthHero() {
+  const wv = luxWealth; if (!wv) return;
+  document.getElementById('w-hero-net').textContent = `${wv.net < 0 ? '-' : ''}${fmt0.format(Math.abs(wv.net))}`;
+  document.getElementById('w-hero-sub').textContent = !(state.accounts || []).some(a => !a.archived) ? 'أضف حساباتك ومدخراتك تحت، وتطلع ثروتك هنا' : `ريال${wv.owed ? ` · بعد مطالبات ${fmt0.format(wv.owed)}` : ''}`;
+  const parts = [['حسابات المصروف', Math.max(0, wv.bank), '#2fbf8a'], ['المدخرات', Math.max(0, wv.savings), '#d4b06a'], ['الاستثمارات', Math.max(0, wv.invest), '#5b8def']].filter(x => x[1] > 0);
+  const tot = parts.reduce((s, x) => s + x[1], 0) || 1;
+  document.getElementById('w-hero-bar').innerHTML = parts.map(([l, v, c]) => `<i style="flex:${v / tot};background:${c}" title="${l}"></i>`).join('');
+  document.getElementById('w-hero-legend').innerHTML = parts.map(([l, v, c]) => `<span class="inline-flex items-center gap-1"><i class="inline-block w-2 h-2 rounded-full" style="background:${c}"></i>${l} ${Math.round(v / tot * 100)}٪</span>`).join('');
+}
+function renderWalletCards() {
+  renderWealthHero();
+  const box = document.getElementById('w-cards-box'), cards = state.cards.filter(c => c.digits && c.digits !== '0000');
+  box.classList.toggle('hidden', !cards.length);
+  const w = getWindow(), today = todayKey();
+  document.getElementById('w-cards').innerHTML = cards.map(c => {
+    const spent = cardTxs(c.id, w).filter(t => t.kind === 'out').reduce((s, t) => s + Number(t.amount || 0), 0);
+    const cr = c.credit && Number(c.credit.limit) > 0 ? creditStatus(c, cardTxs(c.id), today) : null;
+    return `<button type="button" class="lux-face text-right block w-full" data-lux-card="${esc(c.id)}">
+      <div class="flex justify-between items-start"><div><div class="font-bold">${esc(c.name)}</div><span class="chip num mt-1">••${esc(c.digits)}</span></div><span class="gold">${icon(cr ? 'credit-card' : 'wallet-cards', 'w-6 h-6')}</span></div>
+      <div class="flex justify-between items-end mt-4 gap-2"><div><div class="text-xs muted">صرفت منها هالدورة</div><div class="lux-num text-3xl gold leading-none">${fmt0.format(spent)}</div></div>
+      ${cr ? `<div class="text-xs muted text-left num">المتاح ${fmt0.format(cr.available)}<br>${cr.owed > 0 ? `السداد ${dayMonth(cr.dueKey)}` : 'الكشف مسدّد'}</div>` : c.excluded ? '<div class="text-xs muted">ما تنحسب</div>' : c.holder ? `<div class="text-xs muted">مع ${esc(c.holder)}</div>` : ''}</div></button>`;
+  }).join('');
+}
+
+// card statements due soon go in the notifications
+function cardNotes(today) {
+  return state.cards.filter(c => c.credit && Number(c.credit.limit) > 0).map(c => ({ c, s: creditStatus(c, cardTxs(c.id), today) }))
+    .filter(({ s }) => s.owed > 0 && s.daysToDue >= 0 && s.daysToDue <= 3)
+    .map(({ c, s }) => ({ key: `card:${c.id}:${s.closeKey}`, type: 'card', icon: '💳', tone: 'text-amber-200', title: `سداد ${esc(c.name)} ${daysWord(s.daysToDue)}`, body: `المطلوب ${fmt2.format(s.owed)} ر.س قبل ${dayMonth(s.dueKey)}.`, snoozeDays: 1, act: { label: 'شوف البطاقة', go: `card:${c.id}` } }));
+}
+
+// events
+document.getElementById('sheet-close').addEventListener('click', closeSheet);
+document.getElementById('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && sheetState.kind) closeSheet(); });
+document.addEventListener('click', e => {
+  const q = s => e.target.closest(s);
+  let b;
+  if ((b = q('[data-lux-tx]'))) { openTxEditor(b.dataset.luxTx); return; }
+  if ((b = q('[data-lux-dot]'))) { luxPick = b.dataset.luxDot; renderLux(computeMetrics(getWindow())); if (window.lucide) lucide.createIcons(); return; }
+  if ((b = q('[data-lux-cat]'))) { openSheet('cat', { key: b.dataset.luxCat }); return; }
+  if ((b = q('[data-lux-card]'))) { openSheet('card', { id: b.dataset.luxCard, tab: 'this', edit: false }); return; }
+  if (q('[data-lux-card-edit]')) { sheetState.edit = !sheetState.edit; renderSheet(); return; }
+  if ((b = q('[data-lux-tab]'))) { sheetState.tab = b.dataset.luxTab; renderSheet(); return; }
+  if ((b = q('[data-lux-paid]'))) {
+    const c = state.cards.find(x => x.id === sheetState.id);
+    c.credit = { ...c.credit, paid: { ...(c.credit.paid || {}), [b.dataset.luxPaid]: Number(b.dataset.amt) } };
+    dismiss(`card:${c.id}:${b.dataset.luxPaid}`); saveState(); renderAll(); showToast('تم: الكشف مسدّد'); return;
+  }
+  if ((b = q('[data-lux-unpaid]'))) { const c = state.cards.find(x => x.id === sheetState.id); const p = { ...(c.credit.paid || {}) }; delete p[b.dataset.luxUnpaid]; c.credit = { ...c.credit, paid: p }; saveState(); renderAll(); return; }
+  if (q('[data-lux-credit-off]')) { const c = state.cards.find(x => x.id === sheetState.id); delete c.credit; sheetState.edit = false; saveState(); renderAll(); showToast('صارت بطاقة عادية'); return; }
+  if (q('[data-lux-exclude]')) { const c = state.cards.find(x => x.id === sheetState.id); c.excluded = !c.excluded; saveState(); renderAll(); showToast(c.excluded ? 'عملياتها صارت برا ميزانيتك' : 'رجعت تنحسب في ميزانيتك'); return; }
+  if ((b = q('[data-home-toggle]'))) { const k = b.dataset.homeToggle; state.homeOff = { ...(state.homeOff || {}), [k]: !(state.homeOff || {})[k] }; saveState(); applyHomePrefs(); renderSheet(); return; }
+  if ((b = q('[data-lux-go]'))) { closeSheet(); if (b.dataset.luxGo === 'settings') openSettings(); else switchTab(b.dataset.luxGo); window.scrollTo({ top: 0 }); return; }
+  if (q('[data-lux-pot]')) { document.getElementById('daily-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); const d = document.querySelector('#daily-card details'); if (d) d.open = true; return; }
+  if ((b = q('[data-nav]'))) { if (b.dataset.nav === 'more') openSheet('more'); else { switchTab(b.dataset.nav); window.scrollTo({ top: 0 }); } }
+});
+document.addEventListener('submit', e => {
+  if (e.target.id !== 'lux-credit-form') return;
+  e.preventDefault();
+  const f = new FormData(e.target), c = state.cards.find(x => x.id === sheetState.id);
+  const limit = parseFloat(toLatinDigits(String(f.get('limit') || ''))), sd = parseInt(toLatinDigits(String(f.get('sd') || '')), 10), dd = parseInt(toLatinDigits(String(f.get('dd') || '')), 10);
+  if (!(limit > 0) || !(sd >= 1 && sd <= 28) || !(dd >= 1 && dd <= 28)) { showToast('اكتب الحد، ويوم الكشف ويوم السداد من 1 إلى 28'); return; }
+  c.credit = { since: todayKey(), ...(c.credit || {}), limit, statementDay: sd, dueDay: dd };
+  sheetState.edit = false; saveState(); renderAll(); showToast('حفظت البطاقة الائتمانية');
+});
+document.getElementById('lux-ring').addEventListener('click', () => openSpend('me'));
+document.getElementById('lux-recent-all').addEventListener('click', () => { switchTab('sms'); document.getElementById('tx-list').scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+document.getElementById('btn-home-custom').addEventListener('click', () => openSheet('home'));
+document.getElementById('cats-edit').addEventListener('click', () => { switchTab('plan'); document.getElementById('cats-editor').scrollIntoView({ behavior: 'smooth', block: 'center' }); });
+document.getElementById('lux-fab').addEventListener('click', () => {
+  switchTab('sms');
+  const f = document.getElementById('manual-tx-form');
+  f.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  setTimeout(() => { const i = f.querySelector('input[type="number"], input[inputmode="decimal"]'); if (i) i.focus({ preventScroll: true }); }, 350);
+});
+document.body.classList.add('has-luxnav');
+// the period bar sits under the ring on the home tab, and at the top everywhere else
+function placePeriodBar(tab) {
+  const pb = document.getElementById('period-bar');
+  if (tab === 'dashboard') document.getElementById('lux-hero').after(pb); else document.getElementById('period-home').after(pb);
+}
+placePeriodBar('dashboard');
+
 function renderAll() {
   rollObligationsIfNewMonth();
   renderDueSoon();
@@ -2163,6 +2459,7 @@ function renderAll() {
   populateSelects();
   renderPeriodBar(w);
   renderDashboard(m);
+  renderLux(m);
   renderSmart(m);
   renderInsights(m);
   renderGoals(m);
@@ -2173,11 +2470,13 @@ function renderAll() {
   renderImportReview();
   renderClaims();
   renderWallet();
+  renderWalletCards();
   renderZakat();
   renderSeasonsFund();
   renderEditors();
   renderHostPanel();
   stackAsks();
+  renderSheet();
   document.getElementById('assistant-context').textContent = `يقرأ بيانات الفترة: ${w.label} (${PERIOD_LABELS[w.type]})`;
   if (window.lucide) lucide.createIcons();
 }
@@ -2242,6 +2541,7 @@ const NOTE_TYPES = {
   week: 'ملخص الأسبوع (من الخميس)',
   zakat: 'موعد الزكاة قرب',
   relink: 'المتصفح مو مربوط ببياناتك',
+  card: 'سداد البطاقة الائتمانية قرب',
 };
 const notePrefs = () => ({ popup: true, off: {}, ...(state.notePrefs || {}) });
 const NOTE_SEEN = 'budget_notes_seen';
@@ -2290,6 +2590,7 @@ function collectNotes() {
     const r = zakat({ wealth: zakatWealth(), debtsDue: z.debts, goldGram: z.goldGram, start: z.start, today });
     if (r.reached && r.daysLeft <= 7) list.push({ key: `zakat:${r.next}`, type: 'zakat', icon: '🤲', tone: 'text-emerald-300', title: `موعد الزكاة ${daysWord(r.daysLeft)}`, body: `زكاتك تقريباً ${money2(r.due)} على ${money2(r.base)}.`, act: { label: 'شوف الحساب', go: 'zakat' } });
   }
+  list.push(...cardNotes(today));
   const off = notePrefs().off;
   return list.filter(n => !off[n.type || n.key.split(':')[0]] && !dismissed(n.key) && !snoozedNow(n.key));
 }
@@ -2381,6 +2682,7 @@ document.addEventListener('click', e => {
   if ((b = q('[data-note-go]'))) {
     hidePop(); closeNotes();
     if (b.dataset.noteGo === 'spend') openSpend('me'); else if (b.dataset.noteGo === 'link') linkThisDevice();
+    else if (b.dataset.noteGo.startsWith('card:')) { hidePop(); closeNotes(); openSheet('card', { id: b.dataset.noteGo.slice(5), tab: 'this', edit: false }); }
     else if (b.dataset.noteGo === 'zakat') { switchTab('wallet'); document.getElementById('zakat-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     return;
   }
@@ -3056,6 +3358,7 @@ function renderWallet() {
   const netEl = document.getElementById('w-net');
   netEl.textContent = money2(net); netEl.className = `text-xl font-bold num ${net < 0 ? 'text-rose-300' : 'text-emerald-300'}`;
   logNetWorth(net); renderNetHistory();
+  luxWealth = { net, bank, savings, invest, owed };
   document.getElementById('w-net-sub').textContent = owed ? `بعد خصم مطالبات مستحقة ${money2(owed)}` : '';
   const year = String(new Date().getFullYear());
   const divs = state.transactions.filter(t => t.kind === 'in' && t.category === 'in_dividend' && String(t.date || '').startsWith(year));
@@ -3688,13 +3991,16 @@ ${text ? 'الرسائل:\n<<<\n' + text.slice(0, 12000) + '\n>>>' : ''}`;
 }
 
 // ---------- Tabs ----------
-const TABS = ['dashboard', 'sms', 'assistant', 'wallet', 'insights', 'goals', 'plan', 'bank'];
+const TABS = ['dashboard', 'sms', 'cats', 'assistant', 'wallet', 'insights', 'goals', 'plan', 'bank'];
 function switchTab(name) {
   TABS.forEach(t => document.getElementById('view-' + t).classList.toggle('hidden', t !== name));
   document.querySelectorAll('.tab-btn').forEach(btn => {
     const a = btn.dataset.tab === name;
     btn.classList.toggle('active', a); btn.classList.toggle('text-slate-300', !a);
   });
+  placePeriodBar(name);
+  const navTab = ['dashboard', 'sms', 'cats', 'wallet'].includes(name) ? name : 'more';
+  document.querySelectorAll('#lux-nav [data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === navTab));
 }
 document.querySelectorAll('.tab-btn').forEach(btn => btn.addEventListener('click', () => switchTab(btn.dataset.tab)));
 document.getElementById('btn-quick-log-shortcut').addEventListener('click', () => switchTab('sms'));

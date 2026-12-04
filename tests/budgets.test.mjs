@@ -62,3 +62,9 @@ test('closed budgets are filed by month', () => {
   const g = archiveByMonth(s);
   assert.deepEqual(g.map(([k, l]) => [k, l.map(b => b.id)]), [['2026-12', ['b']], ['2026-11', ['a']]]);
 });
+
+test('a card marked as not counted stays out of the general budget', async () => {
+  const { generalTransactions } = await import('../public/js/budgets.mjs');
+  const state = { cards: [{ id: 'a' }, { id: 'w', excluded: true }], transactions: [{ id: 1, kind: 'out', cardId: 'a' }, { id: 2, kind: 'out', cardId: 'w' }, { id: 3, kind: 'in' }] };
+  assert.deepEqual(generalTransactions(state).map(t => t.id), [1, 3]);
+});

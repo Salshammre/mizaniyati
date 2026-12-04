@@ -48,7 +48,9 @@ export function archiveByMonth(state) {
 
 /** Transactions of the general budget (everything not in an inner budget). */
 export function generalTransactions(state) {
-  const list = state.transactions || [];
+  // a card marked "don't count" (a company card, someone else's account) stays out of the budget
+  const off = new Set((state.cards || []).filter(c => c.excluded).map(c => c.id));
+  const list = off.size ? (state.transactions || []).filter(t => !(t.cardId && off.has(t.cardId))) : (state.transactions || []);
   if (!(state.budgets || []).length) return list;
   return list.filter(t => !budgetOfTx(t, state));
 }
