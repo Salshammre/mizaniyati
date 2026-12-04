@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { catStyle, dayLine, clock, creditStatus, sameTimeChange, groupBy, greeting, txHour } from '../public/js/lux.mjs';
+import { catStyle, dayLine, clock, creditStatus, sameTimeChange, groupBy, greeting, txHour, periodReport, loansSummary } from '../public/js/lux.mjs';
 
 test('category style from key or label', () => {
   assert.equal(catStyle('coffee', 'المقاهي').icon, 'coffee');
@@ -64,4 +64,31 @@ test('a statement due before the card was set up counts as paid', () => {
   assert.equal(s.statement, 300);
   assert.equal(s.owed, 0);
   assert.equal(s.next, 40);
+});
+
+test('period report: spent, income without loans, categories, buckets, biggest, change', () => {
+  const txs = [
+    { kind: 'out', date: '2026-12-04', amount: 50, category: 'coffee', bucket: 'daily' },
+    { kind: 'out', date: '2026-12-03', amount: 150, category: 'groceries', bucket: 'weekly' },
+    { kind: 'out', date: '2026-11-27', amount: 100, category: 'coffee', bucket: 'daily' },
+    { kind: 'in', date: '2026-12-02', amount: 500, category: 'in_other' },
+    { kind: 'in', date: '2026-12-02', amount: 300, category: 'in_loan' },
+  ];
+  const r = periodReport(txs, '2026-11-28', '2026-12-04', '2026-11-21', '2026-11-27');
+  assert.equal(r.spent, 200); assert.equal(r.before, 100); assert.equal(r.change, 100);
+  assert.equal(r.income, 500); assert.equal(r.days, 7); assert.equal(r.count, 2);
+  assert.deepEqual(r.byCat.map(g => g.key), ['groceries', 'coffee']);
+  assert.deepEqual(r.byBucket.map(g => g.key), ['weekly', 'daily']);
+  assert.equal(r.biggest.amount, 150);
+});
+
+test('loans: what people owe you and what you owe, closed ones left out', () => {
+  const s = loansSummary([
+    { id: 'a', type: 'lent', target: 300, paid: 100 },
+    { id: 'b', type: 'debt', target: 2450, paid: 0 },
+    { id: 'c', type: 'lent', target: 200, paid: 200 },
+    { id: 'd', type: 'travel', target: 5000, paid: 0 },
+  ]);
+  assert.equal(s.lentTotal, 200); assert.equal(s.oweTotal, 2450);
+  assert.deepEqual(s.lent.map(x => x.g.id), ['a']); assert.equal(s.closed, 1);
 });

@@ -6,7 +6,7 @@ import { seasonAlert, priceVerdict } from './deals.mjs';
 import { recognizeMerchant } from './merchant.mjs';
 import { detectSubscriptions, monthlySubscriptionCost, subKey } from './subscriptions.mjs';
 import { forecast, dailyPace, unusual, priceChanges, BNPL_RE, bnplProvider, bnplUnplanned, bnplStatus, bnplMatch, zakat, SEASON_DEFAULTS, seasonPlan, weekSummary, matchRefunds } from './smart.mjs';
-import { catStyle, dayLine, clock, txHour, creditStatus, sameTimeChange, groupBy, greeting } from './lux.mjs';
+import { catStyle, dayLine, clock, txHour, creditStatus, sameTimeChange, groupBy, greeting, periodReport, loansSummary } from './lux.mjs';
 import { BUDGET_TYPES, budgetOfTx, generalTransactions, budgetBalance, summarize, archiveByMonth } from './budgets.mjs';
 import { parseBankSms, looksLikeTransaction, splitMessages as splitSms, smsFingerprint, toLatinDigits, detectCategory, detectIncomeCategory, parseSmsDate, DEFAULT_FX, claimKey, claimMatchesPayment } from './parser.mjs';
 const STORAGE_KEY = 'my_smart_budget_v4';
@@ -717,6 +717,7 @@ function renderDashboard(m) {
     { key: 'car', title: 'السيارة والتأمين', budget: m.carBudget, spent: m.spentByBucket.car, note: `${fmt0.format(state.plan.carMonthly)} ر.س شهرياً`, accent: '#0ea5e9' },
     { key: 'occasions', title: 'المناسبات والعزائم', budget: m.occasionsTotal, spent: m.spentByBucket.occasions + m.socialCoveredByReserve, note: m.socialTempTotal > 0 ? `يغطي ${fmt0.format(m.socialCoveredByReserve)} ر.س من العانيات والعزائم` : 'احتياطي للعانيات والعزائم', accent: '#ec4899' }
   ];
+  luxPockets = Object.fromEntries(pockets.map(p => [p.key, noLimit(p.key) ? 0 : p.budget]));
   document.getElementById('pockets-grid').innerHTML = pockets.map(p => {
     if (noLimit(p.key)) return `<div class="surface-card rounded-2xl p-3 sm:p-4 flex flex-col justify-between gap-2">
       <div>
@@ -1344,9 +1345,11 @@ function renderGoals(m) {
   document.getElementById('goals-total-hint').textContent = `${owedGoals.filter(g => Number(g.paid || 0) < Number(g.target)).length} بنود مفتوحة`;
   document.getElementById('extra-income-total').textContent = `${fmt2.format(m.extraIncomeTotal)} ر.س`;
   document.getElementById('extra-income-count').textContent = `${m.extras.length} مبالغ مسجلة`;
-  document.getElementById('goals-list').innerHTML = state.goals.length === 0
-    ? '<div class="text-xs text-slate-500 py-4 text-center">ما فيه ديون أو أهداف حالياً.</div>'
-    : state.goals.map(g => {
+  renderLoans();
+  const shownGoals = state.goals.filter(g => g.type !== 'lent' && g.type !== 'debt');
+  document.getElementById('goals-list').innerHTML = shownGoals.length === 0
+    ? '<div class="text-xs text-slate-500 py-4 text-center">ما فيه أهداف حالياً. السلف والديون صارت في قسم «السلف» فوق.</div>'
+    : shownGoals.map(g => {
       const gm = GOAL_TYPE_META[g.type] || GOAL_TYPE_META.custom;
       const rem = Math.max(0, Number(g.target) - Number(g.paid || 0));
       const pc = Math.min(100, (Number(g.paid || 0) / Math.max(1, Number(g.target))) * 100);
@@ -2225,6 +2228,7 @@ function renderLux(m) {
     .sort((a, b) => String(b.date).localeCompare(String(a.date)) || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)).slice(0, 5);
   document.getElementById('lux-recent-card').classList.toggle('hidden', !recent.length);
   document.getElementById('lux-recent').innerHTML = recent.map(t => txRowHtml(t, { dated: t.date !== today })).join('');
+  renderLuxReport();
   applyHomePrefs();
   renderCats(m);
 }
@@ -2236,8 +2240,13 @@ function catTxs(w) {
 }
 function renderCats(m) {
   const txs = catTxs(m.w), total = txs.reduce((s, t) => s + Number(t.amount || 0), 0);
+  document.getElementById('cats-sub').textContent = `صرفت ${m.w.status === 'current' ? 'هالدورة' : `في ${m.w.label}`} ${fmt0.format(total)} ريال`;
+  document.querySelectorAll('[data-cats-mode]').forEach(b => b.classList.toggle('on', b.dataset.catsMode === catsMode));
+  document.getElementById('cats-explain').textContent = catsMode === 'cat'
+    ? 'التصنيف: نوع المكان اللي دفعت فيه (مطاعم، بقالة، متاجر…)'
+    : 'التوزيع: من أي ميزانية انخصم المبلغ (اليومي، الأسبوعي، الالتزامات…)';
+  if (catsMode === 'bucket') { renderBuckets(txs, total); return; }
   const groups = groupBy(txs, t => t.category || 'other');
-  document.getElementById('cats-sub').textContent = `كل صرف التصنيفات ${m.w.status === 'current' ? 'هالدورة' : `في ${m.w.label}`} ${fmt0.format(total)} ريال`;
   document.getElementById('cats-grid').innerHTML = groups.length ? groups.map(g => {
     const st = catStyle(g.key, catLabel(g.key)), pct = Math.round(g.total / Math.max(1, total) * 100);
     return `<button type="button" class="lux-card lux-cat" data-lux-cat="${esc(g.key)}" style="--c:${st.color}">
@@ -2256,7 +2265,7 @@ function renderSheet() {
   if (!sheetState.kind) return;
   const title = document.getElementById('sheet-title'), act = document.getElementById('sheet-act'), body = document.getElementById('sheet-body');
   act.innerHTML = '';
-  const fn = { cat: sheetCat, card: sheetCard, more: sheetMore, home: sheetHome }[sheetState.kind];
+  const fn = { cat: sheetCat, card: sheetCard, more: sheetMore, home: sheetHome, report: sheetReport, bucket: sheetBucket, loan: sheetLoan }[sheetState.kind];
   fn(title, act, body);
   if (window.lucide) lucide.createIcons();
 }
@@ -2274,7 +2283,7 @@ function sheetCat(title, act, body) {
   const total = txs.reduce((s, t) => s + Number(t.amount || 0), 0), before = prevTxs.reduce((s, t) => s + Number(t.amount || 0), 0);
   const ch = sameTimeChange(total, before);
   title.textContent = catLabel(k);
-  const shops = groupBy(txs, t => t.merchant || 'بدون اسم'), cards = groupBy(txs, t => t.cardId || '-');
+  const shops = groupBy(txs, t => t.merchant || 'بدون اسم'), cards = groupBy(txs, t => t.cardId || '-'), bks = groupBy(txs, t => t.bucket || 'daily');
   const top = shops[0]?.total || 1;
   body.innerHTML = `<div class="lux-card p-5 space-y-3">
       <div class="flex items-center gap-3"><span class="lux-icon" style="--c:${st.color};width:52px;height:52px">${icon(st.icon)}</span>
@@ -2284,6 +2293,7 @@ function sheetCat(title, act, body) {
     </div>
     ${shops.length ? `<div class="lux-card p-5 space-y-3"><h3 class="font-bold lux-ink">وين بالضبط؟</h3>${shops.slice(0, 8).map(s => `<div class="space-y-1.5"><div class="flex justify-between gap-2 text-sm"><span class="lux-ink truncate">${esc(s.key)}</span><span class="lux-mute num shrink-0">${s.count === 1 ? 'عملية وحدة' : s.count === 2 ? 'عمليتين' : `${s.count} ${opsWord(s.count)}`}، ${fmt0.format(s.total)}</span></div><div class="lux-bar" style="--c:${st.color}"><i style="width:${Math.max(3, Math.round(s.total / top * 100))}%"></i></div></div>`).join('')}</div>` : ''}
     ${cards.length ? `<div class="lux-card p-5 space-y-2"><h3 class="font-bold lux-ink">من أي بطاقة؟</h3>${cards.map(c => `<button type="button" ${c.key !== '-' ? `data-lux-card="${esc(c.key)}"` : ''} class="w-full flex items-center justify-between gap-2 py-1.5 text-sm"><span class="flex items-center gap-2 lux-ink"><span class="lux-icon sm" style="--c:var(--lux-gold)">${icon('credit-card')}</span>${esc(c.key === '-' ? 'بدون بطاقة' : cardName(c.key))}</span><span class="num lux-mute">${c.count === 2 ? '' : c.count + ' '}${opsWord(c.count)}، ${fmt0.format(c.total)} <b class="lux-em mr-2">${Math.round(c.total / Math.max(1, total) * 100)}٪</b></span></button>`).join('')}</div>` : ''}
+    ${bks.length ? `<div class="lux-card p-5 space-y-1"><h3 class="font-bold lux-ink mb-1">من أي ميزانية انخصم؟</h3>${bks.map(g => { const bs = bucketStyle(g.key); return `<button type="button" data-lux-bucket="${esc(g.key)}" class="w-full flex items-center justify-between gap-2 py-1.5 text-sm"><span class="flex items-center gap-2 lux-ink"><span class="lux-icon sm" style="--c:${bs.color}">${icon(bs.icon)}</span>${esc(bucketName(g.key))}</span><span class="num lux-mute">${opsText(g.count)}، ${fmt0.format(g.total)}</span></button>`; }).join('')}</div>` : ''}
     <div><h3 class="font-bold lux-ink mb-2 px-1">كل العمليات</h3><div class="lux-card px-4 py-1">${txs.length ? txs.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt || 0) - (a.createdAt || 0)).map(t => txRowHtml(t, { dated: true, merchantFirst: true, noIcon: true })).join('') : '<p class="text-center lux-mute py-6 text-sm">ما فيه عمليات.</p>'}</div></div>`;
 }
 function cardTxs(id, w) { return state.transactions.filter(t => t.cardId === id && (t.kind === 'out' || t.kind === 'in') && (!w || inWindow(t.date, w))); }
@@ -2336,13 +2346,13 @@ function sheetCard(title, act, body) {
     ${cats.length ? `<div class="lux-card p-5 space-y-2"><h3 class="font-bold lux-ink">على وش صرفت منها؟</h3>${cats.map(g => `<button type="button" data-lux-cat="${esc(g.key)}" class="w-full flex items-center gap-3 py-1.5">${catTile(g.key, true)}<span class="flex-1 text-right lux-ink text-sm">${esc(catLabel(g.key))}</span><span class="num lux-mute text-sm">${fmt0.format(g.total)}</span></button>`).join('')}</div>` : ''}
     <div><h3 class="font-bold lux-ink mb-2 px-1">العمليات</h3><div class="lux-card px-4 py-1">${txs.length ? txs.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 80).map(t => txRowHtml(t, { dated: true, merchantFirst: true })).join('') : '<p class="text-center lux-mute py-6 text-sm">ما فيه عمليات في هالفترة.</p>'}</div></div>`;
 }
-const MORE_TABS = [['assistant', 'sparkles', 'المساعد'], ['insights', 'activity', 'الأنماط'], ['goals', 'target', 'الديون والأهداف'], ['plan', 'sliders-horizontal', 'الخطة'], ['bank', 'link', 'ربط البنك']];
+const MORE_TABS = [['assistant', 'sparkles', 'المساعد'], ['insights', 'activity', 'الأنماط'], ['goals', 'hand-coins', 'السلف والأهداف'], ['plan', 'sliders-horizontal', 'الخطة'], ['bank', 'link', 'ربط البنك']];
 function sheetMore(title, act, body) {
   title.textContent = 'المزيد';
-  body.innerHTML = `<div class="lux-card px-4 py-1">${MORE_TABS.map(([t, ic, l]) => `<button type="button" class="lux-row" data-lux-go="${t}"><span class="lux-icon sm" style="--c:var(--lux-gold)">${icon(ic)}</span><span class="t"><b>${l}</b></span><span class="lux-mute">‹</span></button>`).join('')}
+  body.innerHTML = `<div class="lux-card px-4 py-1"><button type="button" class="lux-row" data-lux-report="month"><span class="lux-icon sm" style="--c:var(--lux-gold)">${icon('file-bar-chart')}</span><span class="t"><b>التقرير</b><small>اليوم، الأسبوع، الشهر</small></span><span class="lux-mute">‹</span></button>${MORE_TABS.map(([t, ic, l]) => `<button type="button" class="lux-row" data-lux-go="${t}"><span class="lux-icon sm" style="--c:var(--lux-gold)">${icon(ic)}</span><span class="t"><b>${l}</b></span><span class="lux-mute">‹</span></button>`).join('')}
     <button type="button" class="lux-row" data-lux-go="settings"><span class="lux-icon sm" style="--c:var(--lux-gold)">${icon('settings')}</span><span class="t"><b>الإعدادات</b></span><span class="lux-mute">‹</span></button></div>`;
 }
-const HOME_PARTS = [['hero', 'دائرة اليوم والباقي من الراتب'], ['day', 'يومك بالساعات'], ['recent', 'آخر العمليات'], ['today', 'اليوم بنظرة (المستحقات والتنبيهات)'], ['pots', 'الفائض اليومي والأسبوعي'], ['kpis', 'أرقام الفترة'], ['total', 'إجمالي المبالغ والمتبقي'], ['pockets', 'الجيوب ورسم توزيع الدخل']];
+const HOME_PARTS = [['hero', 'دائرة اليوم والباقي من الراتب'], ['day', 'يومك بالساعات'], ['report', 'تقريرك: اليوم والأسبوع والشهر'], ['recent', 'آخر العمليات'], ['today', 'اليوم بنظرة (المستحقات والتنبيهات)'], ['pots', 'الفائض اليومي والأسبوعي'], ['kpis', 'أرقام الفترة'], ['total', 'إجمالي المبالغ والمتبقي'], ['pockets', 'الجيوب ورسم توزيع الدخل']];
 function applyHomePrefs() {
   const off = state.homeOff || {};
   document.querySelectorAll('#view-dashboard [data-home]').forEach(el => el.classList.toggle('home-off', !!off[el.dataset.home]));
@@ -2387,6 +2397,215 @@ function cardNotes(today) {
     .map(({ c, s }) => ({ key: `card:${c.id}:${s.closeKey}`, type: 'card', icon: '💳', tone: 'text-amber-200', title: `سداد ${esc(c.name)} ${daysWord(s.daysToDue)}`, body: `المطلوب ${fmt2.format(s.owed)} ر.س قبل ${dayMonth(s.dueKey)}.`, snoozeDays: 1, act: { label: 'شوف البطاقة', go: `card:${c.id}` } }));
 }
 
+// ---------- reports: today, the last 7 days, this salary month ----------
+const BUCKET_ICON = { daily: 'sun', weekly: 'calendar-range', shopping: 'shopping-bag', car: 'car', occasions: 'gift', emergency: 'shield', fixed: 'file-text' };
+const bucketStyle = k => ({ icon: BUCKET_ICON[k] || 'wallet', color: (BUCKET_META[k] || BUCKET_META.daily).color });
+const BUCKET_SHORT = { daily: 'اليومي', weekly: 'الأسبوعي', shopping: 'المشتريات', car: 'السيارة', occasions: 'المناسبات', emergency: 'الطوارئ', fixed: 'الالتزامات' };
+const bucketName = k => BUCKET_SHORT[k] || (BUCKET_META[k] || BUCKET_META.daily).label;
+const REPORT_KINDS = [['day', 'اليوم'], ['week', 'الأسبوع'], ['month', 'الشهر']];
+let luxPockets = {};
+function reportTxs() {
+  const held = new Set(state.cards.filter(c => c.holder).map(c => c.id));
+  return generalTransactions(state).filter(t => !held.has(t.cardId));
+}
+function reportRange(kind) {
+  const today = todayKey(), t = parseKey(today), k = n => keyOf(addDays(t, n));
+  if (kind === 'day') return { from: today, to: today, prevFrom: k(-1), prevTo: k(-1), title: 'تقرير اليوم', vs: 'أمس' };
+  if (kind === 'week') return { from: k(-6), to: today, prevFrom: k(-13), prevTo: k(-7), title: 'تقرير الأسبوع', vs: 'الأسبوع اللي قبله' };
+  const now = new Date(), plan = { ...state.plan, periodType: 'monthly' };
+  const from = computeWindow(plan, 0, now).startKey, pFrom = computeWindow(plan, -1, now).startKey;
+  const el = Math.round((parseKey(today) - parseKey(from)) / 864e5);
+  let pTo = keyOf(addDays(parseKey(pFrom), el));
+  if (pTo >= from) pTo = keyOf(addDays(parseKey(from), -1));
+  return { from, to: today, prevFrom: pFrom, prevTo: pTo, title: 'تقرير الشهر', vs: 'نفس الوقت من الشهر اللي قبله', month: true };
+}
+const reportOf = kind => { const r = reportRange(kind); return { r, p: periodReport(reportTxs(), r.from, r.to, r.prevFrom, r.prevTo) }; };
+const rangeText = r => r.from === r.to ? `${AR_DAYS[parseKey(r.from).getDay()]} ${dayMonth(r.from)}` : `${dayMonth(r.from)} – ${dayMonth(r.to)}`;
+const opsText = n => n === 0 ? 'ولا عملية' : n === 1 ? 'عملية وحدة' : `${n === 2 ? '' : n + ' '}${opsWord(n)}`;
+function renderLuxReport() {
+  document.getElementById('lux-report').innerHTML = REPORT_KINDS.map(([k, l]) => {
+    const { p } = reportOf(k);
+    const tone = p.change === null ? 'lux-mute' : p.change > 0 ? 'lux-rose' : 'lux-em';
+    return `<button type="button" class="lux-card p-3 text-right flex flex-col gap-1.5" data-lux-report="${k}">
+      <span class="text-xs lux-mute">${l}</span>
+      <span class="lux-num text-2xl lux-ink leading-none">${fmt0.format(p.spent)}</span>
+      <span class="text-[11px] num ${tone}">${p.change === null ? opsText(p.count) : `${p.change > 0 ? '▲' : '▼'} ${Math.abs(p.change)}٪`}</span></button>`;
+  }).join('');
+}
+function sheetReport(title, act, body) {
+  const kind = REPORT_KINDS.some(([k]) => k === sheetState.tab) ? sheetState.tab : 'week';
+  const { r, p } = reportOf(kind), ls = loansSummary(state.goals || []);
+  title.textContent = r.title;
+  act.innerHTML = `<button type="button" class="lux-icon sm" style="--c:var(--lux-gold)" data-report-share aria-label="شارك التقرير">${icon('share-2')}</button>`;
+  let extra = '';
+  if (kind === 'day' && state.plan.dailyLimit > 0 && luxSp) {
+    const left = luxSp.today.left;
+    extra = `<div class="text-sm ${left < 0 ? 'lux-rose' : 'lux-em'}">${left < 0 ? `تجاوزت حدك اليومي بـ ${fmt0.format(-left)} ريال` : `باقي من حدك اليومي ${fmt0.format(left)} ريال`}</div>`;
+  }
+  if (r.month) {
+    const pk = nextPaydayKey(), pd = pk ? Math.round((parseKey(pk) - parseKey(todayKey())) / 864e5) : null;
+    extra = (luxLeft !== null ? `<div class="text-sm lux-ink">الباقي من ${state.salary > 0 ? 'راتبك' : 'دخلك'} <b class="lux-num text-lg ${luxLeft < 0 ? 'lux-rose' : 'lux-gold'}">${fmt0.format(luxLeft)}</b> ريال</div>` : '')
+      + (pd > 0 ? `<div class="text-sm lux-mute num">باقي ${pd} ${pd === 1 ? 'يوم' : pd <= 10 ? 'أيام' : 'يوماً'} على الراتب</div>` : '');
+  }
+  const top = p.byCat[0]?.total || 1;
+  body.innerHTML = `<div class="lux-seg">${REPORT_KINDS.map(([k, l]) => `<button type="button" data-lux-tab="${k}" class="${k === kind ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="lux-card p-5 space-y-2" id="report-main">
+      <div class="text-xs lux-mute num">${rangeText(r)}</div>
+      <div class="text-sm lux-mute">صرفت</div>
+      <div class="lux-num text-5xl lux-ink leading-none">${fmt0.format(p.spent)} <span class="text-base lux-mute" style="font-family:inherit">ريال</span></div>
+      <div class="text-sm lux-mute num">${opsText(p.count)}${p.days > 1 && p.count ? ` · معدل اليوم ${fmt0.format(p.perDay)}` : ''}</div>
+      ${p.change !== null ? `<div class="text-sm num flex items-center gap-1.5 ${p.change > 0 ? 'lux-rose' : 'lux-em'}">${icon(p.change > 0 ? 'trending-up' : 'trending-down', 'w-4 h-4')}${p.change > 0 ? 'أكثر' : 'أقل'} من ${r.vs} بـ${Math.abs(p.change)}٪ (كان ${fmt0.format(p.before)})</div>` : p.spent > 0 ? `<div class="text-sm lux-mute">ما صرفت شي ${r.vs}.</div>` : ''}
+      ${p.income > 0 ? `<div class="text-sm lux-em num">دخل لك ${fmt0.format(p.income)} ريال</div>` : ''}
+      ${extra}
+    </div>
+    ${p.byCat.length ? `<div class="lux-card p-5 space-y-3"><div><h3 class="font-bold lux-ink">وين صرفت؟</h3><p class="text-xs lux-mute">حسب التصنيف: نوع المكان</p></div>
+      ${p.byCat.slice(0, 6).map(g => { const st = catStyle(g.key, catLabel(g.key)); return `<div class="space-y-1.5"><div class="flex items-center justify-between gap-2 text-sm"><span class="flex items-center gap-2 lux-ink">${catTile(g.key, true)}${esc(catLabel(g.key))}</span><span class="num lux-mute">${fmt0.format(g.total)} <b class="mr-1" style="color:${st.color}">${Math.round(g.total / Math.max(1, p.spent) * 100)}٪</b></span></div><div class="lux-bar" style="--c:${st.color}"><i style="width:${Math.max(3, Math.round(g.total / top * 100))}%"></i></div></div>`; }).join('')}</div>` : ''}
+    ${p.byBucket.length ? `<div class="lux-card p-5 space-y-1"><div class="mb-2"><h3 class="font-bold lux-ink">من أي ميزانية انخصم؟</h3><p class="text-xs lux-mute">حسب التوزيع: اليومي، الأسبوعي، الالتزامات…</p></div>
+      ${p.byBucket.map(g => { const bs = bucketStyle(g.key); return `<div class="flex items-center justify-between gap-2 py-1 text-sm"><span class="flex items-center gap-2 lux-ink"><span class="lux-icon sm" style="--c:${bs.color}">${icon(bs.icon)}</span>${esc(bucketName(g.key))}</span><span class="num lux-mute">${opsText(g.count)}، <b class="lux-ink">${fmt0.format(g.total)}</b></span></div>`; }).join('')}</div>` : ''}
+    ${p.biggest ? `<div><h3 class="font-bold lux-ink mb-2 px-1">أكبر عملية</h3><div class="lux-card px-4 py-1">${txRowHtml(p.biggest, { dated: kind !== 'day', merchantFirst: true })}</div></div>` : ''}
+    ${ls.lentTotal || ls.oweTotal ? `<button type="button" data-lux-go="goals" class="lux-card p-4 w-full grid grid-cols-2 gap-3 text-right">
+      <div><div class="text-xs lux-mute">لك عند الناس</div><div class="lux-num text-2xl lux-em">${fmt0.format(ls.lentTotal)}</div></div>
+      <div><div class="text-xs lux-mute">عليك للناس</div><div class="lux-num text-2xl lux-rose">${fmt0.format(ls.oweTotal)}</div></div></button>` : ''}`;
+}
+function reportText(kind) {
+  const { r, p } = reportOf(kind), ls = loansSummary(state.goals || []);
+  const lines = [`${r.title} (${rangeText(r)})`, `صرفت ${fmt0.format(p.spent)} ريال في ${opsText(p.count)}`];
+  if (p.change !== null) lines.push(`${p.change > 0 ? 'أكثر' : 'أقل'} من ${r.vs} بـ${Math.abs(p.change)}٪`);
+  if (p.income > 0) lines.push(`دخل ${fmt0.format(p.income)} ريال`);
+  if (p.byCat.length) lines.push('أكثر شي: ' + p.byCat.slice(0, 3).map(g => `${catLabel(g.key)} ${fmt0.format(g.total)}`).join('، '));
+  if (ls.lentTotal || ls.oweTotal) lines.push(`السلف: لك ${fmt0.format(ls.lentTotal)}، عليك ${fmt0.format(ls.oweTotal)}`);
+  return lines.join('\n');
+}
+
+// ---------- the budget a purchase came out of (daily, weekly, bills ...) ----------
+let catsMode = (() => { try { return localStorage.getItem('cats_mode') === 'bucket' ? 'bucket' : 'cat'; } catch (e) { return 'cat'; } })();
+function renderBuckets(txs, total) {
+  const groups = groupBy(txs, t => t.bucket || 'daily');
+  const keys = [...new Set([...groups.map(g => g.key), ...Object.keys(luxPockets).filter(k => luxPockets[k] > 0 && k !== 'emergency')])];
+  const get = k => groups.find(g => g.key === k) || { key: k, total: 0, count: 0 };
+  keys.sort((a, b) => get(b).total - get(a).total);
+  document.getElementById('cats-grid').innerHTML = keys.length ? keys.map(k => {
+    const g = get(k), bud = luxPockets[k] || 0, bs = bucketStyle(k);
+    const pct = bud > 0 ? Math.round(g.total / bud * 100) : Math.round(g.total / Math.max(1, total) * 100);
+    return `<button type="button" class="lux-card lux-cat" data-lux-bucket="${esc(k)}" style="--c:${bs.color}">
+      <div class="top"><span class="lux-icon" style="--c:${bs.color}">${icon(bs.icon)}</span><span class="pct num">${pct}%</span></div>
+      <div class="name">${esc(bucketName(k))}</div>
+      <div class="amt lux-num">${fmt0.format(g.total)}<small>${bud > 0 ? `من ${fmt0.format(bud)}` : 'ريال'}</small></div>
+      <div class="lux-bar"><i style="width:${Math.min(100, Math.max(3, pct))}%"></i></div>
+      <div class="foot"><span>${opsText(g.count)}</span><span>التفاصيل ‹</span></div></button>`;
+  }).join('') : '<p class="col-span-full text-center lux-mute py-10">ما فيه صرف في هالفترة.</p>';
+}
+function sheetBucket(title, act, body) {
+  const k = sheetState.key, { w, pw, inPrev, sameTime } = periodWindows();
+  const bs = bucketStyle(k);
+  const txs = catTxs(w).filter(t => (t.bucket || 'daily') === k);
+  const prevTxs = catTxs(pw).filter(t => (t.bucket || 'daily') === k && inPrev(t));
+  const total = txs.reduce((s, t) => s + Number(t.amount || 0), 0), before = prevTxs.reduce((s, t) => s + Number(t.amount || 0), 0);
+  const ch = sameTimeChange(total, before), bud = w.status === 'current' ? luxPockets[k] || 0 : 0;
+  const cats = groupBy(txs, t => t.category || 'other'), top = cats[0]?.total || 1;
+  title.textContent = bucketName(k);
+  body.innerHTML = `<div class="lux-card p-5 space-y-3">
+      <div class="flex items-center gap-3"><span class="lux-icon" style="--c:${bs.color};width:52px;height:52px">${icon(bs.icon)}</span>
+        <div><div class="lux-num text-4xl lux-ink leading-none">${fmt0.format(total)} <span class="text-base lux-mute" style="font-family:inherit">ريال</span></div>
+        <div class="text-sm lux-mute mt-1 num">${opsText(txs.length)}${bud > 0 ? ` · من ميزانية ${fmt0.format(bud)}` : ''}</div></div></div>
+      ${bud > 0 ? `<div class="lux-bar" style="--c:${total > bud ? 'var(--lux-rose)' : bs.color}"><i style="width:${Math.min(100, Math.max(3, Math.round(total / bud * 100)))}%"></i></div>
+        <div class="text-sm num ${total > bud ? 'lux-rose' : 'lux-em'}">${total > bud ? `تجاوزت بـ ${fmt0.format(total - bud)} ريال` : `باقي ${fmt0.format(bud - total)} ريال`}</div>` : ''}
+      ${ch !== null ? `<div class="text-sm num flex items-center gap-1.5 ${ch > 0 ? 'lux-rose' : 'lux-em'}">${icon(ch > 0 ? 'trending-up' : 'trending-down', 'w-4 h-4')}${ch > 0 ? 'أكثر' : 'أقل'} من ${sameTime ? 'نفس الوقت من ' : ''}الدورة الماضية بـ${Math.abs(ch)}٪</div>` : ''}
+    </div>
+    ${cats.length ? `<div class="lux-card p-5 space-y-3"><div><h3 class="font-bold lux-ink">وش انصرف منها؟</h3><p class="text-xs lux-mute">حسب التصنيف. اضغط أي تصنيف وتشوف تفاصيله</p></div>
+      ${cats.map(g => { const st = catStyle(g.key, catLabel(g.key)); return `<button type="button" data-lux-cat="${esc(g.key)}" class="w-full block space-y-1.5 text-right"><div class="flex items-center justify-between gap-2 text-sm"><span class="flex items-center gap-2 lux-ink">${catTile(g.key, true)}${esc(catLabel(g.key))}</span><span class="num lux-mute">${opsText(g.count)}، <b class="lux-ink">${fmt0.format(g.total)}</b></span></div><div class="lux-bar" style="--c:${st.color}"><i style="width:${Math.max(3, Math.round(g.total / top * 100))}%"></i></div></button>`; }).join('')}</div>` : ''}
+    <div><h3 class="font-bold lux-ink mb-2 px-1">كل العمليات</h3><div class="lux-card px-4 py-1">${txs.length ? txs.slice().sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt || 0) - (a.createdAt || 0)).map(t => txRowHtml(t, { dated: true, merchantFirst: true })).join('') : '<p class="text-center lux-mute py-6 text-sm">ما فيه عمليات.</p>'}</div></div>`;
+}
+
+// ---------- loans: what people owe you, and what you owe ----------
+const loanWho = g => String(g.name || '').replace(/^دين\s+/, '').trim();
+function applyLoan(g, action, amt) {
+  const who = loanWho(g), r2 = n => Math.round(n * 100) / 100;
+  if (action === 'borrow') {
+    g.target = r2(Number(g.target) + amt);
+    addTransaction({ kind: 'in', amount: amt, category: 'in_loan', merchant: `سلفة من ${who}`, goalId: g.id }, { silent: true });
+    showToast(`سجلت إنك تسلّفت من ${who} ${fmt2.format(amt)}: عليك له ${fmt2.format(g.target - Number(g.paid || 0))} ر.س`);
+  } else if (action === 'lend') {
+    g.target = r2(Number(g.target) + amt);
+    addTransaction({ kind: 'transfer', amount: amt, merchant: `سلفة لـ ${who}`, goalId: g.id, external: true }, { silent: true });
+    showToast(`سجلت إنك سلّفت ${who} ${fmt2.format(amt)}: صار لك عنده ${fmt2.format(g.target - Number(g.paid || 0))} ر.س`);
+  } else if (action === 'back') {
+    g.paid = Math.min(Number(g.target), r2(Number(g.paid || 0) + amt));
+    addTransaction({ kind: 'in', amount: amt, category: 'in_loan_back', merchant: `${who} رجّع سلفة`, goalId: g.id }, { silent: true });
+    showToast(`${who} رجّع ${fmt2.format(amt)}: باقي لك ${fmt2.format(Number(g.target) - g.paid)} ر.س`);
+  } else if (action === 'repay') {
+    g.paid = Math.min(Number(g.target), r2(Number(g.paid || 0) + amt));
+    addTransaction({ kind: 'transfer', amount: amt, merchant: `سداد ${who}`, goalId: g.id, external: true }, { silent: true });
+    showToast(`سدّدت ${who} ${fmt2.format(amt)}: باقي عليك ${fmt2.format(Number(g.target) - g.paid)} ر.س`);
+  }
+}
+function renderLoans() {
+  const el = document.getElementById('loans-card');
+  if (el.contains(document.activeElement) && document.activeElement.tagName === 'INPUT') return;
+  const ls = loansSummary(state.goals || []);
+  const row = (x, lent) => `<button type="button" class="lux-row" data-loan-open="${esc(x.g.id)}">
+      <span class="lux-icon sm" style="--c:var(${lent ? '--lux-em' : '--lux-rose'})">${icon(lent ? 'arrow-up-right' : 'arrow-down-left')}</span>
+      <span class="t"><b>${esc(loanWho(x.g))}</b><small class="num">${Number(x.g.paid) > 0 ? `${lent ? 'رجّع' : 'سدّدت'} ${fmt0.format(x.g.paid)} من ${fmt0.format(x.g.target)}` : `${lent ? 'سلّفته' : 'تسلّفت'} ${fmt0.format(x.g.target)}`}</small></span>
+      <span class="v lux-num ${lent ? 'in' : 'out'}">${fmt0.format(x.rem)}</span></button>`;
+  const people = n => `${n} ${n === 1 ? 'شخص' : n === 2 ? 'شخصين' : 'أشخاص'}`;
+  el.innerHTML = `<div><h2 class="lux-title text-2xl lux-ink">السلف</h2><p class="text-xs lux-mute mt-1">فلوسك اللي عند الناس، وفلوس الناس اللي عندك</p></div>
+    <div class="grid grid-cols-2 gap-3">
+      <div class="lux-soft p-3"><div class="text-xs lux-mute">لك عند الناس</div><div id="loans-lent-total" class="lux-num text-3xl lux-em leading-tight">${fmt0.format(ls.lentTotal)}</div><div class="text-[11px] lux-mute">${ls.lent.length ? people(ls.lent.length) : 'ما أحد'}</div></div>
+      <div class="lux-soft p-3"><div class="text-xs lux-mute">عليك للناس</div><div id="loans-owe-total" class="lux-num text-3xl lux-rose leading-tight">${fmt0.format(ls.oweTotal)}</div><div class="text-[11px] lux-mute">${ls.owe.length ? people(ls.owe.length) : 'ولا ريال'}</div></div>
+    </div>
+    ${ls.lent.length ? `<div><h3 class="text-sm font-bold lux-ink mb-1 px-1">لك عند الناس (سلّفتهم)</h3><div class="lux-soft px-3 py-1" id="loans-lent">${ls.lent.map(x => row(x, true)).join('')}</div></div>` : ''}
+    ${ls.owe.length ? `<div><h3 class="text-sm font-bold lux-ink mb-1 px-1">عليك للناس (تسلّفت منهم)</h3><div class="lux-soft px-3 py-1" id="loans-owe">${ls.owe.map(x => row(x, false)).join('')}</div></div>` : ''}
+    ${!ls.lent.length && !ls.owe.length ? '<p class="text-sm lux-mute text-center py-1">ما لك ولا عليك سلف. سجّل أول وحدة تحت.</p>' : ''}
+    <form id="loan-form" class="lux-soft p-3 space-y-2">
+      <div class="text-sm font-bold lux-ink">سلفة جديدة</div>
+      <div class="grid grid-cols-2 gap-2"><input name="who" required maxlength="40" placeholder="مع مين؟" aria-label="اسم الشخص" class="lux-input"><input name="amt" required type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="المبلغ" aria-label="المبلغ" class="lux-input num"></div>
+      <div class="grid grid-cols-2 gap-2"><button type="submit" value="lend" class="py-2.5 rounded-xl font-bold text-sm text-slate-950" style="background:var(--lux-em)">سلّفته</button><button type="submit" value="borrow" class="py-2.5 rounded-xl font-bold text-sm lux-ink" style="background:var(--lux-soft);border:1px solid var(--lux-line)">تسلّفت منه</button></div>
+      <p class="text-[11px] lux-mute leading-relaxed">«سلّفته»: طلعت من حسابك وتصير لك عنده. «تسلّفت منه»: دخلت حسابك وتصير عليك. ولا وحدة تنحسب صرف أو دخل.</p>
+    </form>
+    ${ls.closed ? `<p class="text-[11px] lux-mute text-center">${ls.closed === 1 ? 'سلفة وحدة انتهت' : `${ls.closed} سلف انتهت`}</p>` : ''}`;
+}
+function sheetLoan(title, act, body) {
+  const g = (state.goals || []).find(x => x.id === sheetState.id);
+  if (!g) { closeSheet(); return; }
+  const lent = g.type === 'lent', target = Number(g.target) || 0, paid = Number(g.paid) || 0, rem = Math.max(0, target - paid);
+  title.textContent = loanWho(g);
+  act.innerHTML = `<button type="button" class="lux-icon sm" style="--c:var(--lux-rose)" data-loan-del aria-label="حذف السلفة">${icon('trash-2')}</button>`;
+  const hist = state.transactions.filter(t => t.goalId === g.id).sort((a, b) => String(b.date).localeCompare(String(a.date)) || (b.createdAt || 0) - (a.createdAt || 0));
+  const btn = (v, l, main) => `<button type="submit" value="${v}" class="py-2.5 rounded-xl font-bold text-sm ${main ? 'text-slate-950' : 'lux-ink'}" style="${main ? `background:var(${lent ? '--lux-em' : '--lux-gold'})` : 'background:var(--lux-soft);border:1px solid var(--lux-line)'}">${l}</button>`;
+  body.innerHTML = `<div class="lux-card p-5 space-y-2">
+      <div class="text-sm lux-mute">${rem > 0 ? (lent ? 'باقي لك عنده' : 'باقي عليك له') : 'خلصت'}</div>
+      <div class="lux-num text-5xl leading-none ${lent ? 'lux-em' : 'lux-rose'}" id="loan-rem">${fmt0.format(rem)} <span class="text-base lux-mute" style="font-family:inherit">ريال</span></div>
+      <div class="text-sm lux-mute num">${lent ? 'سلّفته' : 'تسلّفت'} ${fmt0.format(target)} · ${lent ? 'رجّع' : 'سدّدت'} ${fmt0.format(paid)}</div>
+      <div class="lux-bar" style="--c:var(${lent ? '--lux-em' : '--lux-gold'})"><i style="width:${Math.max(3, Math.round(paid / Math.max(1, target) * 100))}%"></i></div>
+    </div>
+    <form id="loan-act" class="lux-card p-4 space-y-2">
+      <input name="amt" required type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="المبلغ" aria-label="المبلغ" class="lux-input num">
+      <div class="grid grid-cols-2 gap-2">${lent ? btn('back', 'رجّع لي', true) + btn('lend', 'سلّفته زيادة') : btn('repay', 'سدّدت له', true) + btn('borrow', 'تسلّفت زيادة')}</div>
+      ${rem > 0 ? `<button type="button" data-loan-full class="lux-link text-xs">${lent ? 'رجّع الباقي كله' : 'سدّدت الباقي كله'} (${fmt0.format(rem)})</button>` : ''}
+    </form>
+    ${hist.length ? `<div><h3 class="font-bold lux-ink mb-2 px-1">الحركات</h3><div class="lux-card px-4 py-1">${hist.map(t => txRowHtml(t, { dated: true, merchantFirst: true, noIcon: true })).join('')}</div></div>` : ''}`;
+}
+document.addEventListener('submit', e => {
+  const id = e.target.id;
+  if (id !== 'loan-form' && id !== 'loan-act') return;
+  e.preventDefault();
+  const f = new FormData(e.target), action = (e.submitter && e.submitter.value) || (id === 'loan-form' ? 'lend' : 'back');
+  const amt = Math.round(parseFloat(toLatinDigits(String(f.get('amt') || ''))) * 100) / 100;
+  if (!(amt > 0)) { showToast('اكتب المبلغ'); return; }
+  let g;
+  if (id === 'loan-form') {
+    const who = String(f.get('who') || '').trim(); if (!who) { showToast('اكتب الاسم'); return; }
+    const type = action === 'borrow' ? 'debt' : 'lent';
+    g = state.goals.find(x => x.type === type && loanWho(x) === who && Number(x.paid || 0) < Number(x.target));
+    if (!g) { g = { id: 'g_' + Date.now(), name: who, type, target: 0, paid: 0 }; state.goals.push(g); }
+    e.target.reset();
+  } else g = state.goals.find(x => x.id === sheetState.id);
+  if (!g) return;
+  applyLoan(g, action, amt);
+  document.activeElement && document.activeElement.blur && document.activeElement.blur();
+  saveState(); renderAll();
+});
+
 // events
 document.getElementById('sheet-close').addEventListener('click', closeSheet);
 document.getElementById('sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
@@ -2397,6 +2616,18 @@ document.addEventListener('click', e => {
   if ((b = q('[data-lux-tx]'))) { openTxEditor(b.dataset.luxTx); return; }
   if ((b = q('[data-lux-dot]'))) { luxPick = b.dataset.luxDot; renderLux(computeMetrics(getWindow())); if (window.lucide) lucide.createIcons(); return; }
   if ((b = q('[data-lux-cat]'))) { openSheet('cat', { key: b.dataset.luxCat }); return; }
+  if ((b = q('[data-lux-bucket]'))) { openSheet('bucket', { key: b.dataset.luxBucket }); return; }
+  if ((b = q('[data-lux-report]'))) { openSheet('report', { tab: b.dataset.luxReport }); return; }
+  if ((b = q('[data-cats-mode]'))) { catsMode = b.dataset.catsMode; try { localStorage.setItem('cats_mode', catsMode); } catch (err) {} renderCats(computeMetrics(getWindow())); if (window.lucide) lucide.createIcons(); return; }
+  if ((b = q('[data-loan-open]'))) { openSheet('loan', { id: b.dataset.loanOpen }); return; }
+  if (q('[data-loan-full]')) { const g = state.goals.find(x => x.id === sheetState.id); if (!g) return; const rem = Math.round((Number(g.target) - Number(g.paid || 0)) * 100) / 100; if (rem > 0) { applyLoan(g, g.type === 'lent' ? 'back' : 'repay', rem); saveState(); renderAll(); } return; }
+  if (q('[data-loan-del]')) { const g = state.goals.find(x => x.id === sheetState.id); if (!g || !confirm(`تحذف سلفة «${loanWho(g)}»؟ الحركات المسجّلة في حسابك تبقى.`)) return; state.goals = state.goals.filter(x => x.id !== g.id); closeSheet(); saveState(); renderAll(); showToast('انحذفت السلفة'); return; }
+  if (q('[data-report-share]')) {
+    const text = reportText(sheetState.tab || 'week');
+    if (navigator.share) navigator.share({ text }).catch(() => {});
+    else if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => showToast('نسخت التقرير'), () => showToast('ما قدرت أنسخ'));
+    return;
+  }
   if ((b = q('[data-lux-card]'))) { openSheet('card', { id: b.dataset.luxCard, tab: 'this', edit: false }); return; }
   if (q('[data-lux-card-edit]')) { sheetState.edit = !sheetState.edit; renderSheet(); return; }
   if ((b = q('[data-lux-tab]'))) { sheetState.tab = b.dataset.luxTab; renderSheet(); return; }
@@ -2562,6 +2793,7 @@ function collectNotes() {
     : { key: `big:${a.tx.id}`, icon: '🔔', tone: 'text-amber-200', title: `عملية ${fmt0.format(a.amount)} ر.س عند ${esc(a.tx.merchant || '')}`, body: 'أكبر من عادتك بكثير. لو مو منك، راجع بنكك.' }));
   const dow = new Date().getDay(), ws = weekSummary(ownOuts(), today);
   if (dow >= 4 && ws.count) list.push({ key: `week:${keyOf(addDays(parseKey(today), -dow))}`, icon: '🗓️', tone: ws.change > 0 ? 'text-rose-300' : 'text-emerald-300',
+    act: { label: 'التقرير كامل', go: 'report' },
     title: `ملخص أسبوعك: ${money2(ws.spent)}${ws.change !== null ? ` (${ws.change > 0 ? '▲' : '▼'}${Math.abs(ws.change)}%)` : ''}`,
     body: `${ws.count} عملية${ws.change !== null ? `، والأسبوع اللي قبله ${money2(ws.before)}` : ''}.${ws.topCategory ? ` أكثر شي: ${esc(catLabel(ws.topCategory[0]))} ${fmt0.format(ws.topCategory[1])} ر.س${ws.topShop ? `، وأكثر محل: ${esc(ws.topShop[0])}` : ''}.` : ''}` });
   if (HOST.available && HOST.claimed && !HOST.owner) list.push({ key: 'relink', icon: '🔗', tone: 'text-sky-200', title: 'هذا المتصفح مو مربوط ببياناتك',
@@ -2683,6 +2915,7 @@ document.addEventListener('click', e => {
     hidePop(); closeNotes();
     if (b.dataset.noteGo === 'spend') openSpend('me'); else if (b.dataset.noteGo === 'link') linkThisDevice();
     else if (b.dataset.noteGo.startsWith('card:')) { hidePop(); closeNotes(); openSheet('card', { id: b.dataset.noteGo.slice(5), tab: 'this', edit: false }); }
+    else if (b.dataset.noteGo === 'report') openSheet('report', { tab: 'week' });
     else if (b.dataset.noteGo === 'zakat') { switchTab('wallet'); document.getElementById('zakat-card').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
     return;
   }
@@ -4314,20 +4547,7 @@ document.getElementById('goals-list').addEventListener('click', e => {
     const input = document.querySelector(`[data-loan-amt="${CSS.escape(g.id)}"]`);
     const amt = Math.round(parseFloat(input.value) * 100) / 100;
     if (!(amt > 0)) { showToast('اكتب المبلغ أولاً'); input.focus(); return; }
-    const who = g.name.replace(/^دين\s+/, '');
-    if (ln.dataset.loan === 'borrow') {
-      g.target = Math.round((Number(g.target) + amt) * 100) / 100;
-      addTransaction({ kind: 'in', amount: amt, category: 'in_loan', merchant: `سلفة من ${who}`, goalId: g.id }, { silent: true });
-      showToast(`سجلت سلفة ${fmt2.format(amt)} من ${who}: الدين صار ${fmt2.format(g.target)} ر.س`);
-    } else if (ln.dataset.loan === 'lend') {
-      g.target = Math.round((Number(g.target) + amt) * 100) / 100;
-      addTransaction({ kind: 'transfer', amount: amt, merchant: `سلفة لـ ${who}`, goalId: g.id, external: true }, { silent: true });
-      showToast(`سجلت إنك سلّفت ${who} ${fmt2.format(amt)}: صار لك عنده ${fmt2.format(g.target - Number(g.paid || 0))} ر.س`);
-    } else {
-      g.paid = Math.min(Number(g.target), Math.round((Number(g.paid || 0) + amt) * 100) / 100);
-      addTransaction({ kind: 'in', amount: amt, category: 'in_loan_back', merchant: `${who} رجّع سلفة`, goalId: g.id }, { silent: true });
-      showToast(`${who} رجّع ${fmt2.format(amt)}: باقي لك ${fmt2.format(Number(g.target) - g.paid)} ر.س`);
-    }
+    applyLoan(g, ln.dataset.loan, amt);
     saveState(); renderAll(); return;
   }
   const p = e.target.closest('[data-pay-goal]');
@@ -4350,7 +4570,7 @@ document.getElementById('add-extra-form').addEventListener('submit', e => {
   if (target === 'debts') {
     let pool = amount;
     state.goals.forEach(g => {
-      if (pool <= 0) return;
+      if (pool <= 0 || g.type === 'lent') return;
       const rem = Math.max(0, Number(g.target) - Number(g.paid || 0));
       if (rem > 0) { const take = Math.min(rem, pool); g.paid = Number((Number(g.paid || 0) + take).toFixed(2)); pool = Number((pool - take).toFixed(2)); }
     });

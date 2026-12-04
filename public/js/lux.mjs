@@ -113,3 +113,36 @@ export function groupBy(txs, keyFn) {
 
 /** "صباح الخير" / "مساء الخير" */
 export const greeting = h => (h >= 4 && h < 12 ? 'صباح الخير' : 'مساء الخير');
+
+/**
+ * A short report for any span of days, compared with the span before it.
+ * txs: the transactions that count (own spending, no held cards). Keys are 'YYYY-MM-DD'.
+ */
+const NOT_INCOME = new Set(['in_loan', 'in_loan_back']);
+export function periodReport(txs, from, to, prevFrom, prevTo) {
+  const inR = (t, a, b) => t.date && t.date >= a && t.date <= b;
+  const outs = txs.filter(t => t.kind === 'out');
+  const cur = outs.filter(t => inR(t, from, to)), prev = prevFrom ? outs.filter(t => inR(t, prevFrom, prevTo)) : [];
+  const sum = l => Math.round(l.reduce((s, t) => s + (Number(t.amount) || 0), 0) * 100) / 100;
+  const spent = sum(cur), before = sum(prev);
+  const income = sum(txs.filter(t => t.kind === 'in' && inR(t, from, to) && !NOT_INCOME.has(t.category)));
+  const days = daysBetween(from, to) + 1;
+  return {
+    from, to, days, spent, before, count: cur.length, income,
+    change: sameTimeChange(spent, before),
+    perDay: Math.round(spent / Math.max(1, days)),
+    byCat: groupBy(cur, t => t.category || 'other'),
+    byBucket: groupBy(cur, t => t.bucket || 'daily'),
+    biggest: cur.reduce((b, t) => (!b || Number(t.amount) > Number(b.amount) ? t : b), null),
+  };
+}
+
+/** Money lent (others owe you) and money borrowed or owed (you owe), still open, largest first. */
+export function loansSummary(goals) {
+  const open = type => goals.filter(g => g.type === type)
+    .map(g => ({ g, rem: Math.max(0, Math.round(((Number(g.target) || 0) - (Number(g.paid) || 0)) * 100) / 100) }))
+    .filter(x => x.rem > 0).sort((a, b) => b.rem - a.rem);
+  const lent = open('lent'), owe = open('debt');
+  const tot = l => Math.round(l.reduce((s, x) => s + x.rem, 0) * 100) / 100;
+  return { lent, owe, lentTotal: tot(lent), oweTotal: tot(owe), closed: goals.filter(g => (g.type === 'lent' || g.type === 'debt') && (Number(g.target) || 0) > 0 && (Number(g.paid) || 0) >= Number(g.target)).length };
+}

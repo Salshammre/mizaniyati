@@ -255,6 +255,11 @@
         <div class="lux-line" id="lux-day-line"></div>
         <div class="lux-hours"><span>نص الليل</span><span>٦ الصبح</span><span>الظهر</span><span>٦ المغرب</span><span>نص الليل</span></div>
       </div>
+      <!-- Short report: today, this week, this month -->
+      <div id="lux-report-card" data-home="report">
+        <div class="flex items-center justify-between gap-2 mb-2 px-1"><h2 class="lux-title text-lg lux-ink">تقريرك</h2><span class="text-xs lux-mute">اضغط وتشوف التفاصيل</span></div>
+        <div id="lux-report" class="grid grid-cols-3 gap-2"></div>
+      </div>
       <!-- Latest transactions -->
       <div id="lux-recent-card" data-home="recent">
         <div class="flex items-center justify-between gap-2 mb-2 px-1"><h2 class="lux-title text-lg lux-ink">آخر العمليات</h2><button type="button" id="lux-recent-all" class="lux-link">الكل ‹</button></div>
@@ -392,9 +397,11 @@
     <!-- TAB: CATEGORIES -->
     <section id="view-cats" class="hidden space-y-5">
       <div class="flex items-end justify-between gap-3">
-        <div><h2 class="lux-title text-3xl lux-ink">التصنيفات</h2><p id="cats-sub" class="text-sm lux-mute mt-1 num"></p></div>
+        <div><h2 class="lux-title text-3xl lux-ink">وين راحت فلوسك</h2><p id="cats-sub" class="text-sm lux-mute mt-1 num"></p></div>
         <button type="button" id="cats-edit" class="lux-icon" style="--c:var(--lux-em)" aria-label="تعديل التصنيفات"><i data-lucide="sliders-horizontal"></i></button>
       </div>
+      <div class="lux-seg" id="cats-mode"><button type="button" data-cats-mode="cat" class="on">التصنيف</button><button type="button" data-cats-mode="bucket">التوزيع</button></div>
+      <p id="cats-explain" class="text-xs lux-mute px-1 -mt-2"></p>
       <div id="cats-grid" class="lux-cats"></div>
     </section>
 
@@ -658,6 +665,7 @@
 
     <!-- TAB: GOALS -->
     <section id="view-goals" class="hidden space-y-5">
+      <div id="loans-card" class="lux-card p-5 space-y-4"></div>
       <div id="seasons-fund" class="surface-card rounded-2xl p-5 space-y-3"></div>
       <div class="surface-card rounded-2xl p-5 space-y-4">
         <div><h2 class="text-base font-bold text-white">مواسم التخفيضات وقائمة المشتريات</h2>
@@ -734,7 +742,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-2">
               <select id="new-goal-type" aria-label="نوع الهدف" class="rounded-xl border border-[#263530] bg-[#0e1412] text-slate-200 px-3 py-2 text-xs">
-                <option value="travel">سفرة</option><option value="study">دراسة / دورة</option><option value="event">مناسبة / زواج</option><option value="debt">دين / فاتورة (عليّ)</option><option value="lent">سلفة لي عند شخص</option><option value="custom">هدف إضافي</option>
+                <option value="travel">سفرة</option><option value="study">دراسة / دورة</option><option value="event">مناسبة / زواج</option><option value="custom">هدف إضافي</option>
               </select>
               <button type="submit" class="mr-auto px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold transition">إضافة</button>
             </div>

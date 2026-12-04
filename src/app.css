@@ -443,6 +443,7 @@ html.light .lux-card { box-shadow: 0 1px 2px rgba(80,60,20,.05), 0 10px 30px -18
 .lux-row .t small { display: block; font-size: 12px; color: var(--lux-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lux-row .v { font-size: 20px; color: var(--lux-ink); white-space: nowrap; }
 .lux-row .v.in { color: var(--lux-em); }
+.lux-row .v.out { color: var(--lux-rose); }
 
 /* category grid */
 .lux-cats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
@@ -464,7 +465,7 @@ html.light .lux-card { box-shadow: 0 1px 2px rgba(80,60,20,.05), 0 10px 30px -18
 #sheet .panel { width: 100%; max-width: 640px; max-height: 92vh; overflow-y: auto; background: var(--lux-bg); border-radius: 28px 28px 0 0; border-top: 1px solid var(--lux-line); padding: 14px max(16px, env(safe-area-inset-left)) calc(24px + env(safe-area-inset-bottom)); }
 @media (min-width: 640px) { #sheet { align-items: center; } #sheet .panel { border-radius: 28px; border: 1px solid var(--lux-line); } }
 .lux-pill { padding: 9px 18px; border-radius: 999px; background: var(--lux-card); border: 1px solid var(--lux-line); color: var(--lux-ink); font-size: 14px; font-weight: 600; }
-.lux-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.lux-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .lux-seg button { padding: 10px; border-radius: 999px; background: var(--lux-card); border: 1px solid var(--lux-line2); color: var(--lux-mute); font-size: 14px; font-weight: 600; }
 .lux-seg button.on { background: #155e47; color: #fff; border-color: #155e47; }
 .lux-face { position: relative; overflow: hidden; border-radius: 24px; padding: 20px; color: #f4ecd8; background: radial-gradient(120% 90% at 100% 0%, #1c5a45 0%, #0f3a2c 45%, #0a241c 100%); border: 1px solid rgba(212,176,106,.35); box-shadow: 0 20px 40px -24px rgba(5,40,28,.8); }
