@@ -20,6 +20,9 @@ const copies = {
   'node_modules/@fontsource/inter/files/inter-latin-500-normal.woff2': 'public/fonts/inter-500.woff2',
   'node_modules/@fontsource/inter/files/inter-latin-600-normal.woff2': 'public/fonts/inter-600.woff2',
   'node_modules/@fontsource/inter/files/inter-latin-700-normal.woff2': 'public/fonts/inter-700.woff2',
+  'node_modules/@fontsource/reem-kufi/files/reem-kufi-arabic-600-normal.woff2': 'public/fonts/reemkufi-arabic-600.woff2',
+  'node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-latin-500-normal.woff2': 'public/fonts/cormorant-500.woff2',
+  'node_modules/@fontsource/cormorant-garamond/files/cormorant-garamond-latin-600-normal.woff2': 'public/fonts/cormorant-600.woff2',
 };
 for (const [from, to] of Object.entries(copies)) copyFileSync(r(from), r(to));
 
