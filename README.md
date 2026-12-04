@@ -20,7 +20,9 @@
 
 ## نسختك الخاصة
 
-لإنشاء نسخة لك أو لأحد تعرفه على Netlify، اتبع [دليل الإنشاء](NETLIFY.md).
+[![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/Salshammre/mizaniyati)
+
+اضغط الزر: ينسخ الكود لحسابك وينشئ موقعك على Netlify بضغطة وحدة. بعدها اتبع [دليل الإنشاء](NETLIFY.md) من الخطوة ٢.
 
 ## ربط رسائل البنك (الآيفون)
 

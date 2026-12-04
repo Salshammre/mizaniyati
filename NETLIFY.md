@@ -2,33 +2,41 @@
 
 كل شخص له نسخته الخاصة: موقعه، وقاعدة بياناته، ورابطه. ما فيه أحد يشوف بيانات أحد، ولا حتى صاحب البرنامج.
 
-**تحتاج:** حساب GitHub، وحساب Netlify (مجاني)، وآيفون. والوقت تقريباً 10 دقايق.
+**تحتاج:** حساب GitHub، وحساب Netlify (مجاني)، وآيفون. والوقت تقريباً 5 دقايق.
 
 ---
 
-## ١. خذ نسخة من الكود (من صاحب البرنامج)
+## ١. أنشئ نسختك بضغطة وحدة
 
-صاحب البرنامج يرسل لك دعوة للمستودع، أو رابط نسخة القالب.
+[![Deploy to Netlify](https://www.netlify.com/img/deploy/button.svg)](https://app.netlify.com/start/deploy?repository=https://github.com/Salshammre/mizaniyati)
 
-- إذا جاتك **دعوة**: افتحها واضغط **Accept invitation**.
-- افتح صفحة المستودع ← اضغط **Use this template** ← **Create a new repository**.
-- **Repository name:** مثلاً `mizaniyati`
-- اختر **Private** 🔒 ← **Create repository**.
+الزر ينسخ الكود لحسابك في GitHub وينشئ الموقع على Netlify ويبنيه، كله مرة وحدة.
 
-## ٢. أنشئ الموقع على Netlify
-
-1. افتح **app.netlify.com** ← **Sign up** ← اختر **GitHub** وسجّل دخول.
-2. اضغط **Add new project** ← **Import an existing project** ← **GitHub**.
-3. إذا طلب صلاحية: **Authorize Netlify**، واختر المستودع اللي سويته في الخطوة ١.
-4. في الإعدادات **لا تغيّر شي**، الكود فيه إعداداته:
-   - Build command: `npm run build`
-   - Publish directory: `public`
-5. **Project name:** اسم لموقعك، مثلاً `mizaniyati-fahad`، ويصير رابطك `mizaniyati-fahad.netlify.app`.
-6. اضغط **Deploy**، وانتظر تقريباً دقيقتين لين يطلع **Published**.
-7. **مهم:** تأكد أن الموقع مو مقفل بتسجيل دخول Netlify، وإلا الاختصار ما يقدر يرسل له والعمليات ما تنسجل (التطبيق يشتغل عندك عادي لأنك مسجّل دخول في Safari، فما تلاحظ المشكلة).
-   افتح موقعك في Netlify ← **Manage** ← **Who can see it** ← اختر **Public** ← **Save**. (في الواجهة القديمة: **Project configuration** ← **Access & security** ← **Visitor access** ← **Disabled**.)
+1. اضغط الزر فوق، أو افتح هذا الرابط:
+   https://app.netlify.com/start/deploy?repository=https://github.com/Salshammre/mizaniyati
+2. سجّل دخول في Netlify بحساب **GitHub** (لو ما عندك، سوّ حساب من github.com/signup).
+3. اضغط **Connect to GitHub** ← **Authorize Netlify**.
+4. اكتب اسم للمستودع، مثلاً `mizaniyati`. لو ظهر خيار **Private** فعّله 🔒.
+5. اضغط **Save & Deploy**، وانتظر تقريباً دقيقتين لين يطلع **Published**.
+6. غيّر اسم موقعك: **Project configuration** ← **Change project name**، مثلاً `mizaniyati-fahad`، ويصير رابطك `mizaniyati-fahad.netlify.app`.
 
 قاعدة البيانات تنشأ تلقائياً مع أول رفع. إذا طلع لك تنبيه يطلب تفعيل **Database**، اضغط **Enable**.
+
+<details>
+<summary>الطريقة اليدوية (لو الزر ما اشتغل)</summary>
+
+1. افتح https://github.com/Salshammre/mizaniyati ← **Use this template** ← **Create a new repository** ← اختر **Private** ← **Create repository**.
+2. افتح https://app.netlify.com/start ← **GitHub** ← اختر المستودع ← لا تغيّر أي إعداد ← **Deploy**.
+
+</details>
+
+## ٢. تأكد إن الموقع عام
+
+الاختصار في الآيفون يرسل رسائل البنك لموقعك. إذا الموقع مقفل بتسجيل دخول Netlify، العمليات ما تنسجل (والبرنامج يشتغل عندك عادي لأنك مسجّل دخول في Safari، فما تلاحظ المشكلة).
+
+افتح موقعك في Netlify ← **Manage** ← **Who can see it** ← اختر **Public** ← **Save**. (في الواجهة القديمة: **Project configuration** ← **Access & security** ← **Visitor access** ← **Disabled**.)
+
+"عام" معناه بس إن الصفحة تفتح بدون تسجيل دخول Netlify. بياناتك محمية بمفتاحك ورمز الاسترداد.
 
 ## ٣. جهّز البرنامج
 
